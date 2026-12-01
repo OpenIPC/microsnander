@@ -89,6 +89,13 @@ int main(void)
 	check(!p->cs(true) && !p->send(1, 3, (const unsigned char[]){ 0x9f }, id) && !p->cs(false) &&
 	      id[0] == 0xef && id[1] == 0x40 && id[2] == 0x18 && ends == 1, "READ ID through the bridge: ef 40 18, then 0x12");
 
+	/* the same in three calls of one byte, as the SPI NAND driver reads its id: still one 0x11 */
+	memset(id, 0, sizeof(id));
+	p->cs(true);
+	check(!p->send(1, 0, (const unsigned char[]){ 0x9f }, NULL) && !p->send(0, 1, NULL, id) &&
+	      !p->send(0, 1, NULL, id + 1) && !p->send(0, 1, NULL, id + 2) && !p->cs(false) &&
+	      id[0] == 0xef && id[1] == 0x40 && id[2] == 0x18, "READ ID byte by byte: no byte dropped between the calls");
+
 	/* READ of 200 bytes at 0x1234: one 0x11, then reads in parts of the I2C limit */
 	int same = 1;
 	p->cs(true);
