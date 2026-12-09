@@ -15,6 +15,7 @@
 
 #include <stdio.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "timer.h"
 
@@ -22,6 +23,7 @@ static time_t start_time = 0;
 static time_t print_time = 0;
 int timer_quiet = 0;
 volatile sig_atomic_t ms_stop;
+int ms_verbose;
 
 void timer_start(void)
 {
@@ -42,12 +44,23 @@ void timer_end(void)
 	print_time = 0;
 }
 
+/* The progress line is drawn over itself with \r and \b: on a terminal only.
+   In a file or a pipe it would be all the steps on one line. */
+int progress_shown(void)
+{
+	static int tty = -1;
+
+	if (tty < 0)
+		tty = isatty(STDOUT_FILENO);
+	return tty;
+}
+
 int timer_progress(void)
 {
 	time_t end_time = 0;
 	int elapsed_seconds = 0;
 
-	if (timer_quiet)
+	if (timer_quiet || !progress_shown())
 		return 0;
 	if (!print_time)
 		print_time = time(0);

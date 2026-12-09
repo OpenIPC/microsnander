@@ -16,6 +16,7 @@
 #define __TIMER_H__
 
 #include <signal.h>
+#include <stdio.h>
 
 extern int timer_quiet;		/* main.c prints the time and the progress of the parts */
 
@@ -23,9 +24,15 @@ extern int timer_quiet;		/* main.c prints the time and the progress of the parts
    is left as after a complete command (not in its 4-byte address mode) */
 extern volatile sig_atomic_t ms_stop;
 
+/* -V: the steps of the search for the chip, the raw registers and the
+   programmer details; without it only the results are printed */
+extern int ms_verbose;
+#define verbose(...)	do { if (ms_verbose) printf(__VA_ARGS__); } while (0)
+
 void timer_start(void);
 void timer_end(void);
 int timer_progress(void);
+int progress_shown(void);	/* stdout is a terminal */
 
 #endif /* __TIMER_H__ */
 /* End of [timer.h] package */

@@ -310,8 +310,8 @@ jobs:
           file dist/microsnander-linux-mips | grep -q 'MSB.*MIPS.*statically linked' ||
             { echo "::error::microsnander-linux-mips is not a static big-endian MIPS binary"; exit 1; }
           chmod 755 dist/microsnander-linux-*
-          ./dist/microsnander-linux-x86_64 -h | grep -q " v\.$ver\$" ||
-            { echo "::error::the binary does not print v.$ver"; exit 1; }
+          [ "$(./dist/microsnander-linux-x86_64 --version)" = "MicroSNANDer $ver" ] ||
+            { echo "::error::the binary does not print $ver"; exit 1; }
           echo "VER=$ver" >> "$GITHUB_ENV"
 
       - name: Publish

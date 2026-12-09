@@ -185,6 +185,9 @@ Release page: `https://github.com/OpenIPC/microsnander/releases/latest`
 microsnander [options]
 
  -h             display this message
+ --version      print the version
+ -V             verbose: the steps of the chip search, the raw IDs and registers,
+                the programmer details
  -d             disable internal ECC (use read and write page size + OOB size)
  -I             ECC ignore errors (for read test only)
  -k             skip BAD pages (SPI NAND): use the next page instead; blocks

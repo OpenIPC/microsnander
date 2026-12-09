@@ -126,13 +126,13 @@ if "${CROSS}readelf" -l "$BIN" | grep -q 'Requesting program interpreter'; then
 fi
 echo "microsnander-linux-$ARCH: $(wc -c < "$BIN") bytes, static"
 
-# The binary must start and print the version src/main.c defines (-h exits 0
-# without opening the programmer).
+# The binary must start and print the version src/main.c defines (--version
+# exits 0 without opening the programmer).
 ver=$(sed -n 's/^#define[[:space:]]*_VER[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/src/main.c")
 [ -n "$ver" ] || { echo "no _VER in src/main.c" >&2; exit 1; }
-banner=$($RUN "$BIN" -h | grep -m1 ' v\.') || { echo "$BIN -h failed" >&2; exit 1; }
+banner=$($RUN "$BIN" --version) || { echo "$BIN --version failed" >&2; exit 1; }
 echo "$banner"
 case "$banner" in
-    *" v.$ver") ;;
-    *) echo "the binary does not print v.$ver" >&2; exit 1 ;;
+    "MicroSNANDer $ver") ;;
+    *) echo "the binary does not print $ver" >&2; exit 1 ;;
 esac

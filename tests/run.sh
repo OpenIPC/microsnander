@@ -101,6 +101,9 @@ $B -q | grep -q '^40: .* 49 ' && $B -q | grep -q '^50: .* 59 ' && $B -q | grep -
 $B -h | grep -q '^ -m sigmastar' && $B -h | grep -q '^ -q ' && echo "ok   -h lists -m and -q" || { echo "FAIL -h without -m/-q"; fail=1; }
 MS_PROGRAMMER=1 $B -P ch347 -i | grep -q '^programmer: ch347' && MS_PROGRAMMER=1 $B -i | grep -q '^programmer: ch341a' && echo "ok   -P chooses the programmer, auto by default" || { echo "FAIL programmer choice"; fail=1; }
 $B -h | grep -q '^ -P ' && $B -h | grep -q '^ -S ' && echo "ok   -h lists -P and -S" || { echo "FAIL -h without -P/-S"; fail=1; }
+[ "$($B --version)" = "MicroSNANDer $(sed -n 's/^#define _VER\t"\(.*\)"/\1/p' "$T/../src/main.c")" ] && echo "ok   --version prints the version" || { echo "FAIL --version"; fail=1; }
+$B -i | grep -q 'MicroSNANDer' && { echo "FAIL title line without --version"; fail=1; } || echo "ok   no title line in an operation"
+$B -h | grep -q '^ -V ' && $B -h | grep -q '^ --version ' && echo "ok   -h lists -V and --version" || { echo "FAIL -h without -V/--version"; fail=1; }
 $B -h | grep -q '^ -k ' && echo "ok   -h lists -k" || { echo "FAIL -h without -k"; fail=1; }
 t 0 "-i detected"                     $B -i
 $B -i | grep -q '^Protection: none' && echo "ok   -i of a NOR chip shows its protection" || { echo "FAIL -i protection"; fail=1; }

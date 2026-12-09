@@ -87,9 +87,16 @@ int programmer_init(const char *speed)
 	for (unsigned i = 0; i < NPROG; i++)
 		kinds += count[i] != 0;
 	programmer = chosen;
+	if (programmer && !count[programmer - programmers]) {
+		printf("Programmer: no %s found on USB.\n", programmer->name);
+		programmer = NULL;
+		return -1;
+	}
 	if (!programmer) {
-		if (!kinds)
+		if (!kinds) {
+			printf("Programmer: none found on USB (a CH341A, CH347 or EZP).\n");
 			return -1;
+		}
 		if (kinds > 1) {
 			printf("Several programmers are connected:");
 			for (unsigned i = 0; i < NPROG; i++)
@@ -120,9 +127,9 @@ int programmer_init(const char *speed)
 		programmer = NULL;
 		return -2;
 	}
-	if (programmer->init() < 0) {
+	if (programmer->init() < 0) {		/* the driver said why */
 		programmer = NULL;
-		return -1;
+		return -3;
 	}
 	return 0;
 }

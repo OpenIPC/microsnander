@@ -1210,11 +1210,21 @@ static void sfdp_small_erase(const u8 p[64])
 	}
 }
 
+static const char *snor_kb(unsigned long n, char *out, size_t size)
+{
+	if (n >= (1UL << 20) && !(n & ((1UL << 20) - 1)))
+		snprintf(out, size, "%lu MB", n >> 20);
+	else
+		snprintf(out, size, "%lu KB", n >> 10);
+	return out;
+}
+
 /* A chip whose ID is not in the table: its size, sector erase and address mode
    from its own SFDP table (JESD216), the basic flash parameters. NULL when it
    has none or they do not fit. */
 static struct chip_info *chip_sfdp(const u8 id[5])
 {
+	char sz[16];
 	static struct chip_info info;
 	static char name[24];
 	u8 p[64];
@@ -1286,8 +1296,10 @@ static struct chip_info *chip_sfdp(const u8 id[5])
 	info.n_sectors = size >> best;
 	info.dies = 0;
 	snor_erase_op = op;
-	printf("Detected SPI NOR Flash by its SFDP table: %s, Flash Size: %llu MB, erase %lu KB (0x%02x)%s\n",
-	       name, size >> 20, info.sector_size >> 10, op, info.addr4b ? ", 4-byte addresses" : "");
+	printf("Chip:       %s, SPI NOR, %s (ID %02x %02x %02x), not in the chip list: the size is from "
+	       "its SFDP table\n", name, snor_kb(size, sz, sizeof(sz)), id[0], id[1], id[2]);
+	verbose("SFDP: sector erase %lu KB (%02Xh)%s\n", info.sector_size >> 10, op,
+		info.addr4b ? ", 4-byte addresses" : "");
 	return &info;
 }
 
@@ -1344,19 +1356,20 @@ struct chip_info *chip_prob(void)
 	struct chip_info *info = NULL, *match = NULL;
 	u8 buf[5];
 	u32 jedec, jedec_strip, weight;
+	char sz[16];
 	int i;
 
 	snor_erase_op = OPCODE_SE;
 	snor_op_4k = snor_op_32k = 0;
 	memset(buf, 0, sizeof(buf));
 	if (snor_read_devid(buf, 5)) {
-		printf("SPI NOR Flash Not Detected: the ID read failed on USB.\n");
+		printf("Chip:       the ID read failed on USB.\n");
 		return NULL;
 	}
 	jedec = (u32)((u32)(buf[1] << 24) | ((u32)buf[2] << 16) | ((u32)buf[3] <<8) | (u32)buf[4]);
 	jedec_strip = jedec & 0xffff0000;
 
-	printf("spi device id: %x %x %x %x %x (%x)\n", buf[0], buf[1], buf[2], buf[3], buf[4], jedec);
+	verbose("SPI NOR probe: ID %02x %02x %02x %02x %02x\n", buf[0], buf[1], buf[2], buf[3], buf[4]);
 
 	// FIXME, assign default as AT25D
 	weight = 0xffffffff;
@@ -1371,14 +1384,15 @@ struct chip_info *chip_prob(void)
 					return NULL;
 				snor_read_sr(OPCODE_RDSR, &sr);
 
+				printf("Chip:       %s, SPI NOR, %s (ID %02x %02x %02x)\n", info->name,
+				       snor_kb(info->sector_size * info->n_sectors, sz, sizeof(sz)), buf[0], buf[1], buf[2]);
 				if (info->id == 0xc2) {	/* Macronix: one status register */
-					printf("Detected SPI NOR Flash: %s, Flash Size: %ld MB, SR: [%02x]\n", info->name, (info->sector_size * info->n_sectors) >> 20, sr);
+					verbose("Status register: %02x\n", sr);
 					return info;
 				}
 				snor_read_sr(OPCODE_RDSR2, &sr2);
 				snor_read_sr(OPCODE_RDSR3, &sr3);
-
-				printf("Detected SPI NOR Flash: %s, Flash Size: %ld MB, SR: [%02x] [%02x] [%02x]\n", info->name, (info->sector_size * info->n_sectors) >> 20, sr, sr2, sr3);
+				verbose("Status registers: %02x %02x %02x\n", sr, sr2, sr3);
 				return info;
 			}
 
@@ -1392,14 +1406,16 @@ struct chip_info *chip_prob(void)
 	if (!(buf[0] == buf[1] && buf[1] == buf[2] && (buf[0] == 0xff || buf[0] == 0x00)) &&
 	    (match = chip_sfdp(buf)) != NULL)
 		return match;
-	printf("SPI NOR Flash Not Detected!\n");
 	/* the same byte three times is the data line, not a chip */
 	if (buf[0] == buf[1] && buf[1] == buf[2] && (buf[0] == 0xff || buf[0] == 0x00))
-		printf("ID %02x %02x %02x: %s\n", buf[0], buf[1], buf[2], buf[0] ?
-		       "no chip answers (the data line stays high). Check the clip or the socket and pin 1, "
+		printf("Chip:       none found (ID %02x %02x %02x): %s\n", buf[0], buf[1], buf[2], buf[0] ?
+		       "no chip answers, the data line stays high. Check the clip or the socket and pin 1, "
 		       "the chip's power and voltage; on a board, keep its SoC off the bus (in reset or unpowered)" :
 		       "the data line stays low. The chip may have no power, the clip may be the wrong way round, "
 		       "or something on the board holds the line");
+	else
+		printf("Chip:       not in the chip list (ID %02x %02x %02x), and it has no usable SFDP table; "
+		       "-L lists the chips\n", buf[0], buf[1], buf[2]);
 	match = NULL; /* Not support JEDEC calculate info */
 
 	return match;
@@ -1453,15 +1469,6 @@ static int snor_is_w25q(void)
 	/* 40h, 70h: 3 V; 50h, 60h, 80h: 1.8 V; 71h: W25M */
 	return spi_chip_info->id == 0xef && (type == 0x40 || type == 0x50 || type == 0x60 ||
 					      type == 0x70 || type == 0x71 || type == 0x80);
-}
-
-static const char *snor_kb(unsigned long n, char *out, size_t size)
-{
-	if (n >= (1UL << 20) && !(n & ((1UL << 20) - 1)))
-		snprintf(out, size, "%lu MB", n >> 20);
-	else
-		snprintf(out, size, "%lu KB", n >> 10);
-	return out;
 }
 
 /* The read-only part of a W25Q die from its status registers: the tables of
@@ -1607,7 +1614,7 @@ int snor_info(void)
 			else if (w25q_protected(sr, dsize, &from, &len) < 0)
 				printf("Protection%s: status register 1 is 0x%02x, a setting the datasheet does not list; -u clears it.\n", die, sr[0]);
 			else if (!len)
-				printf("Protection%s: none.\n", die);
+				printf("Protection%s: none\n", die);
 			else if (len == dsize)
 				printf("Protection%s: the whole %s is read-only; -u clears it.\n", die, dies > 1 ? "die" : "chip");
 			else
@@ -1618,7 +1625,7 @@ int snor_info(void)
 		}
 		/* other makers: whether a protect bit is set; the ranges differ */
 		if (!(sr[0] & bp_mask) && (snor_is_macronix() || sr[1] == 0xff || !(sr[1] & SR2_CMP)))
-			printf("Protection%s: none.\n", die);
+			printf("Protection%s: none\n", die);
 		else
 			printf("Protection%s: protect bits are set (status register 1: 0x%02x), the range is not known "
 			       "for this chip; -u clears them.\n", die, sr[0]);
@@ -1667,15 +1674,18 @@ long snor_init(void)
 			sfdp_small_erase(p);
 		if (snor_op_32k && spi_chip_info->sector_size <= 32768)
 			snor_op_32k = 0;
-		if (snor_op_4k || snor_op_32k) {
-			printf("Erase blocks of the SFDP table:");
-			if (snor_op_4k)
-				printf(" 4 KB (%02Xh)", snor_op_4k);
-			if (snor_op_32k)
-				printf(" 32 KB (%02Xh)", snor_op_32k);
-			printf(" %lu KB (%02Xh)\n", spi_chip_info->sector_size >> 10, snor_erase_op);
-		}
 	}
+	printf("Erase:      ");
+	if (snor_op_4k)
+		printf("4 KB, ");
+	if (snor_op_32k)
+		printf("32 KB, ");
+	printf("%lu KB blocks\n", spi_chip_info->sector_size >> 10);
+	if (snor_op_4k)
+		verbose("Erase command 4 KB: %02Xh (SFDP table)\n", snor_op_4k);
+	if (snor_op_32k)
+		verbose("Erase command 32 KB: %02Xh (SFDP table)\n", snor_op_32k);
+	verbose("Erase command %lu KB: %02Xh\n", spi_chip_info->sector_size >> 10, snor_erase_op);
 
 	return spi_chip_info->sector_size * spi_chip_info->n_sectors;
 }

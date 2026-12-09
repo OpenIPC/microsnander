@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include "../src/ch341a_spi.c"
 #include "../src/usb.c"
+int ms_verbose;			/* timer.c is not built in */
 
 #define RATE_BYTES_PER_MS 60		/* ~60 KB/s of SPI stream */
 

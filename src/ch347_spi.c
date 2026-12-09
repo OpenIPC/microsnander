@@ -24,6 +24,7 @@
 #include <strings.h>
 #include "usb.h"
 #include "ch347_spi.h"
+#include "timer.h"
 
 #define CH347_VID		0x1a86
 #define CH347T_PID		0x55db
@@ -170,12 +171,10 @@ int ch347_spi_init(void)
 		if ((ch347 = ms_usb_open(CH347_VID, pids[i])))
 			pid = pids[i];
 	if (!ch347) {
-		printf("Couldn't open a CH347 (%04x:%04x or %04x:%04x).\n", CH347_VID, CH347T_PID, CH347_VID, CH347F_PID);
+		printf("Programmer: the CH347 is connected, but cannot be opened.\n");
 		goto exit;
 	}
 	ch347_iface = pid == CH347F_PID ? CH347F_IFACE : CH347T_IFACE;
-	printf("Found programmer device: WinChipHead (WCH) - %s, SPI interface %d, %s\n",
-	       pid == CH347F_PID ? "CH347F" : "CH347T", ch347_iface, ch347_speeds[ch347_divisor].name);
 
 	ret = libusb_detach_kernel_driver(ch347, ch347_iface);
 	ch347_detached = ret == 0;
@@ -194,9 +193,17 @@ int ch347_spi_init(void)
 	{
 		int fw = ch347_firmware();
 
+		const char *clk = ch347_speeds[ch347_divisor].name;
+		size_t n = strlen(clk) - 1;	/* "30M": 30 MHz, "937.5K": 937.5 kHz */
+
 		cs_flags = pid == CH347F_PID || fw >= CH347T_CS_FLAGS_FW;
+		printf("Programmer: %s, SPI clock %.*s %cHz", pid == CH347F_PID ? "CH347F" : "CH347T",
+		       (int)n, clk, clk[n] == 'M' ? 'M' : 'k');
 		if (fw >= 0)
-			printf("CH347 firmware %04x%s\n", fw, cs_flags ? ": CS goes in the data frames" : "");
+			printf(", firmware %04x", fw);
+		printf("\n");
+		verbose("CH347: USB interface %d, CS %s\n", ch347_iface,
+			cs_flags ? "in the data frames" : "by separate commands (older firmware)");
 	}
 	return 0;
 
