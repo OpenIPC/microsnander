@@ -161,6 +161,12 @@ static int snor_is_sst26(void)
 	return spi_chip_info->id == 0xbf && (spi_chip_info->jedec_id >> 24) == 0x26;
 }
 
+/* the command that erases one whole sector of the chip found */
+static u8 snor_sector_op(void)
+{
+	return snor_is_sst26() ? OPCODE_P4E : snor_erase_op;
+}
+
 int snor_block_locks(void) { return snor_is_sst26(); }	/* see snorcmd_api.h */
 
 static int snor_is_macronix(void)
@@ -1659,8 +1665,10 @@ long snor_init(void)
 	bsize = spi_chip_info->sector_size;
 	flash_chip_name = spi_chip_info->name;
 	snor_die = -1;
-	if (snor_select_die(0) < 0)	/* a run stopped on another die left it selected */
+	if (snor_select_die(0) < 0) {	/* a run stopped on another die left it selected */
+		printf("Chip:       %s: die 0 cannot be selected (the USB transfer failed).\n", spi_chip_info->name);
 		return -1;
+	}
 	/* Smaller erase blocks only where the chip's own SFDP table lists them:
 	   not every chip has them (M25P: 64 KB only), and the table has the
 	   commands. SST26 erases in 4 KB sectors already, its own way. */
@@ -1685,7 +1693,7 @@ long snor_init(void)
 		verbose("Erase command 4 KB: %02Xh (SFDP table)\n", snor_op_4k);
 	if (snor_op_32k)
 		verbose("Erase command 32 KB: %02Xh (SFDP table)\n", snor_op_32k);
-	verbose("Erase command %lu KB: %02Xh\n", spi_chip_info->sector_size >> 10, snor_erase_op);
+	verbose("Erase command %lu KB: %02Xh\n", spi_chip_info->sector_size >> 10, snor_sector_op());
 
 	return spi_chip_info->sector_size * spi_chip_info->n_sectors;
 }
@@ -1718,7 +1726,7 @@ static int snor_erase_die(unsigned long offs, unsigned long len)
 	   32 KB and 4 KB blocks at its ends */
 	while (len > 0) {
 		unsigned long step = spi_chip_info->sector_size;
-		u8 op = snor_is_sst26() ? OPCODE_P4E : snor_erase_op;
+		u8 op = snor_sector_op();
 
 		if (offs % step || len < step) {
 			if (snor_op_32k && !(offs % 32768) && len >= 32768) {

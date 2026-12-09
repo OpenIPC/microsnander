@@ -312,6 +312,9 @@ static void write_read_erase(const char *name, int k)
 	snprintf(what, sizeof(what), "%s: write at an odd address, odd length, read back", name);
 	check(n == 4097 && !memcmp(got, buf, 4097) && mem[0x1000] == 0xff && mem[0x1001 + 4097] == 0xff, what);
 
+	snprintf(what, sizeof(what), "%s: the sector erase command is %s", name, k == SST26 ? "20h" : "D8h");
+	check(snor_sector_op() == (k == SST26 ? OPCODE_P4E : OPCODE_SE), what);
+
 	if (k != SST25 && k != SST26) {
 		snprintf(what, sizeof(what), "%s: the write of 17 pages clears the protection once", name);
 		if (kind != QE_SR1) check(unprotects == 1, what);	/* counted by the reads of register 2, Macronix has none */

@@ -45,8 +45,8 @@ extern const struct programmer *programmer;	/* the one in use */
 int programmer_select(const char *name);	/* -P; -1: unknown name */
 const char *programmer_names(void);
 /* speed: -S, or NULL. -1: none found; -2: refused (several found and no -P,
-   no settable clock, or a clock it does not take); -3: found, but it could
-   not be opened or set up. Each with its message printed. */
+   no settable clock, or a clock it does not take); -3: the USB devices
+   could not be listed, or the programmer found could not be opened or set up. Each with its message printed. */
 int programmer_init(const char *speed);
 int programmer_shutdown(void);
 

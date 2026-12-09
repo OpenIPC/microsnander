@@ -2,6 +2,7 @@
    programmer: command packets on 0x02, answers and read data on 0x82,
    program data on 0x01, a 1 MB chip behind it. */
 #include <stdlib.h>
+#include <unistd.h>
 #include "../src/ezp.c"
 #include "../src/usb.c"
 
@@ -12,6 +13,29 @@ static int answer_ready, streaming, busy, resets, erases, claimed = -1;
 static unsigned long addr;
 static unsigned char sim_id = 0x14;		/* capacity byte of the chip in the socket */
 
+static unsigned long lookup_size = SIM_SIZE;	/* the size the NOR table gives */
+
+/* what fn printed to stdout */
+static const char *printed(long (*fn)(struct flash_cmd *), struct flash_cmd *cmd, long *ret)
+{
+	static char out[1024];
+	FILE *f = tmpfile();
+	int keep = dup(1);
+	size_t n;
+
+	fflush(stdout);
+	dup2(fileno(f), 1);
+	*ret = fn(cmd);
+	fflush(stdout);
+	dup2(keep, 1);
+	close(keep);
+	rewind(f);
+	n = fread(out, 1, sizeof(out) - 1, f);
+	out[n] = 0;
+	fclose(f);
+	return out;
+}
+
 unsigned int bsize;
 const char *flash_chip_name;
 
@@ -19,7 +43,7 @@ const char *snor_lookup(const unsigned char id[3], unsigned long *size, unsigned
 {
 	if (id[0] != 0xef || id[1] != 0x40 || id[2] != 0x14)
 		return NULL;
-	*size = SIM_SIZE; *sector = 65536; *addr4b = 0;
+	*size = lookup_size; *sector = 65536; *addr4b = 0;
 	return "W25Q80";
 }
 
@@ -97,6 +121,19 @@ int main(void)
 
 	memset(mem, 0x5a, sizeof(mem));
 	check(ezp_init() == 0 && claimed == 0 && strings_read == 2, "EZP2019: its strings read, interface 0 claimed");
+	{
+		long got;
+		const char *out;
+
+		lookup_size = 65536;
+		out = printed(ezp_flash_init, &cmd, &got);
+		check(got == 65536 && strstr(out, "Chip:       W25Q80, SPI NOR, 64 KB (ID ef 40 14)\n") &&
+		      strstr(out, "Erase:      the whole chip only"), "a chip under 1 MB: its size in KB, and whole-chip erase");
+		lookup_size = SIM_SIZE;
+		ezp_chip_id = 0;
+		out = printed(ezp_flash_init, &cmd, &got);
+		check(got == SIM_SIZE && strstr(out, ", SPI NOR, 1 MB (ID ef 40 14)\n"), "a chip of 1 MB: its size in MB");
+	}
 	check(ezp_flash_init(&cmd) == SIM_SIZE && bsize == 65536 && !cmd.flash_unprotect, "the chip from the NOR table by its ID, no unprotect");
 
 	check(cmd.flash_erase(0, 65536) < 0 && erases == 0 && mem[0] == 0x5a, "a part of the chip is not erased (only whole-chip erase)");

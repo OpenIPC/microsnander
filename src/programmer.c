@@ -45,8 +45,9 @@ int programmer_select(const char *name)
 
 const char *programmer_names(void) { return "ch341a, ch347, ezp, auto"; }
 
-/* How many of each supported programmer are plugged in (count[i] for programmers[i]) */
-static void programmers_present(unsigned int count[NPROG])
+/* How many of each supported programmer are plugged in (count[i] for programmers[i]);
+   -1 if the USB devices could not be listed */
+static int programmers_present(unsigned int count[NPROG])
 {
 	libusb_device **list;
 	ssize_t n;
@@ -58,11 +59,11 @@ static void programmers_present(unsigned int count[NPROG])
 			for (unsigned p = 0; p < sizeof(programmers[i].pid) / sizeof(programmers[i].pid[0]); p++)
 				if (programmers[i].pid[p] && ms_usb_vid == programmers[i].vid && ms_usb_pid == programmers[i].pid[p])
 					count[i]++;
-		return;
+		return 0;
 	}
 
 	if (libusb_init(NULL) < 0)
-		return;
+		return -1;
 	n = libusb_get_device_list(NULL, &list);
 	for (ssize_t d = 0; d < n; d++) {
 		struct libusb_device_descriptor desc;
@@ -77,13 +78,18 @@ static void programmers_present(unsigned int count[NPROG])
 	if (n >= 0)
 		libusb_free_device_list(list, 1);
 	libusb_exit(NULL);
+	return n < 0 ? -1 : 0;
 }
 
 int programmer_init(const char *speed)
 {
 	unsigned int count[NPROG], kinds = 0;
 
-	programmers_present(count);
+	if (programmers_present(count) < 0) {
+		printf("Programmer: the USB devices cannot be listed (no access to /dev/bus/usb?).\n");
+		programmer = NULL;
+		return -3;
+	}
 	for (unsigned i = 0; i < NPROG; i++)
 		kinds += count[i] != 0;
 	programmer = chosen;

@@ -372,10 +372,16 @@ long ezp_flash_init(struct flash_cmd *cmd)
 		printf("Chip:       %s: chips over 16 MB do not work with the EZP programmers yet.\n", name);
 		return -1;
 	}
-	printf("Chip:       %s, SPI NOR, %lu MB (ID %02x %02x %02x)\n", name, ezp_size >> 20, id[0], id[1], id[2]);
-	verbose("EZP: the status registers cannot be read through this programmer\n");
-	if (ezp_detect())			/* again, with the chip size */
+	if (ezp_detect()) {			/* again, with the chip size */
+		printf("Chip:       %s: the EZP did not take its size (the USB transfer failed).\n", name);
 		return -1;
+	}
+	if (ezp_size >= 1UL << 20)
+		printf("Chip:       %s, SPI NOR, %lu MB (ID %02x %02x %02x)\n", name, ezp_size >> 20, id[0], id[1], id[2]);
+	else
+		printf("Chip:       %s, SPI NOR, %lu KB (ID %02x %02x %02x)\n", name, ezp_size >> 10, id[0], id[1], id[2]);
+	printf("Erase:      the whole chip only (the EZP programmers)\n");
+	verbose("EZP: the status registers cannot be read through this programmer\n");
 	ezp_chip_id = ezp_id;
 	cmd->flash_read = ezp_read;
 	cmd->flash_write = ezp_write;
