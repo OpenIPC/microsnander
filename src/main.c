@@ -42,7 +42,7 @@
 struct flash_cmd prog;
 extern unsigned int bsize;
 
-#define _VER	"1.55.1"
+#define _VER	"1.56.0"
 
 const char *ms_version = _VER;
 
@@ -61,10 +61,10 @@ static int parse_num(const char *arg, const char *opt, long long *val)
 	return 0;
 }
 
-void title(void)
-{
-	printf("\nMicroSNANDer - Spi Nor/nAND programmER v." _VER "\n\n");
-}
+static const struct option long_opts[] = {
+	{ "version", no_argument, NULL, 1 },
+	{ NULL, 0, NULL, 0 },
+};
 
 /* Exit code: 0 for -h, 1 for an unknown option or no operation. */
 void usage(int code)
@@ -72,6 +72,9 @@ void usage(int code)
 	const char use[] =
 		"  Usage:\n"\
 		" -h             display this message\n"\
+		" --version      print the version\n"\
+		" -V             verbose: the steps of the chip search, the raw IDs and registers,\n"\
+		"                the programmer details\n"\
 		" -d             disable internal ECC (use read and write page size + OOB size)\n"\
 		" -I             ECC ignore errors (for read test only)\n"\
 		" -k             skip BAD pages (SPI NAND): use the next page instead; blocks\n"\
@@ -140,7 +143,7 @@ static void parts_progress(const char *what, long long done, long long len)
 {
 	time_t now = time(0);
 
-	if (!part_size || now == parts_shown)
+	if (!part_size || now == parts_shown || !progress_shown())
 		return;
 	parts_shown = now;
 	printf("\b%s %lld%% [%lld] of [%lld] bytes      \r", what, 100 * done / len, done, len);
@@ -330,12 +333,16 @@ int main(int argc, char* argv[])
 	int erase_marked = 0;	/* how many -e: 2 also erases the blocks with a factory bad mark */
 	FILE *fp = NULL;
 
-	title();
-
-	while ((c = getopt(argc, argv, "diIhveutbkqLl:a:w:r:c:O:P:S:W:K:o:m:")) != -1)
+	while ((c = getopt_long(argc, argv, "diIhveutbkqLVl:a:w:r:c:O:P:S:W:K:o:m:", long_opts, NULL)) != -1)
 	{
 		switch(c)
 		{
+			case 1:			/* --version */
+				printf("MicroSNANDer " _VER "\n");
+				exit(0);
+			case 'V':
+				ms_verbose = 1;
+				break;
 			case 'I':
 				ECC_ignore = 1;
 				break;
@@ -470,11 +477,8 @@ int main(int argc, char* argv[])
 	ret = programmer_init(speed_set && !sigmastar_on() ? speed : NULL);
 	clock_hint = ret >= 0 && programmer && !strcmp(programmer->key, "ch347") && !sigmastar_on() &&
 		     (!speed || !strcasecmp(speed, "60M") || !strcasecmp(speed, "30M"));
-	if (ret < 0) {
-		if (ret == -1)
-			printf("Programmer device not found!\n\n");
+	if (ret < 0)			/* programmer_init() said why */
 		return 1;
-	}
 
 	if (scan && i2c_scan(programmer))
 		goto out;

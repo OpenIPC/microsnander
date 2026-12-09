@@ -5962,8 +5962,8 @@ static int spi_nand_is_nor( const struct SPI_NAND_FLASH_INFO_T *ptr_id )
 			continue;
 		if ( spi_nand_flash_tables[i].dev_id_2 == 0 && snor_lookup(nor_id, &size, &sector, &addr4b) )
 		{
-			_SPI_NAND_PRINTF("ID %02x %02x %02x is a SPI NOR chip, not %s.\n", nor_id[0], nor_id[1], nor_id[2],
-					 spi_nand_flash_tables[i].ptr_name);
+			verbose("SPI NAND probe: %s has the same first two ID bytes, but %02x %02x %02x is a SPI NOR "
+				"chip: not a SPI NAND\n", spi_nand_flash_tables[i].ptr_name, nor_id[0], nor_id[1], nor_id[2]);
 			return 1;
 		}
 		break;
@@ -5977,7 +5977,7 @@ static int spi_nand_is_nor( const struct SPI_NAND_FLASH_INFO_T *ptr_id )
 			all_ff = 0;
 	}
 	if ( all_ff )
-		_SPI_NAND_PRINTF("The feature registers read 0xff: this is not a SPI NAND chip.\n");
+		verbose("SPI NAND probe: the feature registers read ff: not a SPI NAND\n");
 	return all_ff;
 }
 
@@ -6080,12 +6080,13 @@ static SPI_NAND_FLASH_RTN_T spi_nand_probe( struct SPI_NAND_FLASH_INFO_T *ptr_rt
 
 	if ( ptr_rtn_device_t->dev_id_2 == 0 )
 	{
-		_SPI_NAND_PRINTF("spi_nand_probe: mfr_id = 0x%x, dev_id = 0x%x\n", ptr_rtn_device_t->mfr_id, ptr_rtn_device_t->dev_id);
+		verbose("SPI NAND probe: ID %02x %02x%s\n", ptr_rtn_device_t->mfr_id, ptr_rtn_device_t->dev_id,
+			rtn_status == SPI_NAND_FLASH_RTN_NO_ERROR ? "" : ", not in the SPI NAND list");
 	}
 	else
 	{
-		_SPI_NAND_PRINTF("spi_nand_probe: mfr_id = 0x%x, dev_id = 0x%x, dev_id_2 = 0x%x\n",
-				 ptr_rtn_device_t->mfr_id, ptr_rtn_device_t->dev_id, ptr_rtn_device_t->dev_id_2);
+		verbose("SPI NAND probe: ID %02x %02x %02x%s\n", ptr_rtn_device_t->mfr_id, ptr_rtn_device_t->dev_id,
+			ptr_rtn_device_t->dev_id_2, rtn_status == SPI_NAND_FLASH_RTN_NO_ERROR ? "" : ", not in the SPI NAND list");
 	}
 
 	/* before anything is written to the chip */
@@ -6097,10 +6098,10 @@ static SPI_NAND_FLASH_RTN_T spi_nand_probe( struct SPI_NAND_FLASH_INFO_T *ptr_rt
 		unsigned char feature = 0;
 		_SPI_NAND_SEMAPHORE_LOCK();
 		spi_nand_protocol_get_status_reg_1(&feature);
-		_SPI_NAND_PRINTF("Get Status Register 1: 0x%02x\n", feature);
+		verbose("Block lock register (A0h): %02x\n", feature);
 		snand_probe_lock = feature;
 		spi_nand_protocol_get_status_reg_2(&feature);
-		_SPI_NAND_PRINTF("Get Status Register 2: 0x%02x\n", feature);
+		verbose("Feature register (B0h): %02x\n", feature);
 		spi_nand_manufacute_init(ptr_rtn_device_t);
 		_SPI_NAND_SEMAPHORE_UNLOCK();
 	}
@@ -6140,22 +6141,23 @@ SPI_NAND_FLASH_RTN_T SPI_NAND_Flash_Init(u32 rom_base)
 	/* 3. Probe flash information */
 	if ( spi_nand_probe(  &_current_flash_info_t) != SPI_NAND_FLASH_RTN_NO_ERROR )
 	{
-		_SPI_NAND_PRINTF("SPI NAND Flash Not Detected!\n");
+		verbose("SPI NAND probe: no SPI NAND chip\n");
 	}
 	else
 	{
 
-		if(ECC_fcheck) {
-			_SPI_NAND_PRINTF("Using Flash ECC.\n");
-		} else {
-			_SPI_NAND_PRINTF("Disable Flash ECC.\n");
-		}
 		if( SPI_NAND_Flash_Enable_OnDie_ECC() != SPI_NAND_FLASH_RTN_NO_ERROR )
 		{
 			_SPI_NAND_PRINTF("SPI NAND Flash: the USB transfer failed while setting ECC\n");
 			return SPI_NAND_FLASH_RTN_IO_ERROR;
 		}
-		_SPI_NAND_PRINTF("Detected SPI NAND Flash: %s, Flash Size: %d MB\n", _current_flash_info_t.ptr_name,  ECC_fcheck ? _current_flash_info_t.device_size >> 20 : (_current_flash_info_t.device_size - ecc_size) >> 20);
+		_SPI_NAND_PRINTF("Chip:       %s, SPI NAND, %d MB, %s (ID %02x %02x", _current_flash_info_t.ptr_name,
+				 ECC_fcheck ? _current_flash_info_t.device_size >> 20 : (_current_flash_info_t.device_size - ecc_size) >> 20,
+				 ECC_fcheck ? "on-die ECC on" : "ECC off (-d), pages with their OOB",
+				 _current_flash_info_t.mfr_id, _current_flash_info_t.dev_id);
+		if ( _current_flash_info_t.dev_id_2 )
+			_SPI_NAND_PRINTF(" %02x", _current_flash_info_t.dev_id_2);
+		_SPI_NAND_PRINTF(")\n");
 
 		rtn_status = SPI_NAND_FLASH_RTN_NO_ERROR;
 	}
@@ -6577,6 +6579,7 @@ long snand_init(void)
 		struct SPI_NAND_FLASH_INFO_T *ptr_dev_info_t = _SPI_NAND_GET_DEVICE_INFO_PTR;
 		bsize = ptr_dev_info_t->erase_size;
 		flash_chip_name = ptr_dev_info_t->ptr_name;
+		_SPI_NAND_PRINTF("Erase:      %u KB blocks\n", ptr_dev_info_t->erase_size >> 10);
 		return (long)(ptr_dev_info_t->device_size);
 	}
 	return -1;

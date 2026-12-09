@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include "../src/ch347_spi.c"
 #include "../src/usb.c"
+int ms_verbose;			/* timer.c is not built in */
 
 static unsigned short sim_pid = 0x55db;
 static int claimed_iface = -1, detached_iface = -1, attached_iface = -1;

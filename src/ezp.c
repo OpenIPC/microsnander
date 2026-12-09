@@ -350,25 +350,38 @@ long ezp_flash_init(struct flash_cmd *cmd)
 	int addr4b;
 	const char *name;
 
-	if (!ezp || ezp_detect())
+	if (!ezp)
 		return -1;
+	if (ezp_detect()) {
+		printf("Chip:       the ID read failed on USB.\n");
+		return -1;
+	}
 	id[0] = ezp_id >> 16;
 	id[1] = ezp_id >> 8;
 	id[2] = ezp_id;
-	printf("spi device id: %x %x %x\n", id[0], id[1], id[2]);
 	name = snor_lookup(id, &ezp_size, &sector, &addr4b);
 	if (!name) {
-		printf("SPI NOR Flash Not Detected!\n");
+		if (id[0] == id[1] && id[1] == id[2] && (id[0] == 0xff || id[0] == 0x00))
+			printf("Chip:       none found (ID %02x %02x %02x): check the clip or the socket and pin 1, "
+			       "and the chip's power\n", id[0], id[1], id[2]);
+		else
+			printf("Chip:       not in the chip list (ID %02x %02x %02x); -L lists the chips\n", id[0], id[1], id[2]);
 		return -1;
 	}
 	if (addr4b) {
-		printf("%s: chips over 16 MB are not supported with the EZP programmers yet.\n", name);
+		printf("Chip:       %s: chips over 16 MB do not work with the EZP programmers yet.\n", name);
 		return -1;
 	}
-	printf("Detected SPI NOR Flash: %s, Flash Size: %lu MB (status registers are not readable through EZP)\n",
-	       name, ezp_size >> 20);
-	if (ezp_detect())			/* again, with the chip size */
+	if (ezp_detect()) {			/* again, with the chip size */
+		printf("Chip:       %s: the EZP did not take its size (the USB transfer failed).\n", name);
 		return -1;
+	}
+	if (ezp_size >= 1UL << 20)
+		printf("Chip:       %s, SPI NOR, %lu MB (ID %02x %02x %02x)\n", name, ezp_size >> 20, id[0], id[1], id[2]);
+	else
+		printf("Chip:       %s, SPI NOR, %lu KB (ID %02x %02x %02x)\n", name, ezp_size >> 10, id[0], id[1], id[2]);
+	printf("Erase:      the whole chip only (the EZP programmers)\n");
+	verbose("EZP: the status registers cannot be read through this programmer\n");
 	ezp_chip_id = ezp_id;
 	cmd->flash_read = ezp_read;
 	cmd->flash_write = ezp_write;
@@ -394,11 +407,12 @@ int ezp_init(void)
 	for (which = 0; which < sizeof(ezp_pids) / sizeof(ezp_pids[0]) && !ezp; which++)
 		ezp = ms_usb_open(EZP_VID, ezp_pids[which]);
 	if (!ezp) {
-		printf("Couldn't open an EZP programmer (%04x:%04x, %04x, %04x).\n", EZP_VID, ezp_pids[0], ezp_pids[1], ezp_pids[2]);
+		printf("Programmer: the EZP is connected, but cannot be opened.\n");
 		libusb_exit(NULL);
 		return -1;
 	}
-	printf("Found programmer device: EZP2019/EZP2019+/EZP2023 (%04x:%04x)\n", EZP_VID, ezp_pids[which - 1]);
+	printf("Programmer: EZP2019/EZP2019+/EZP2023, SPI in its own firmware\n");
+	verbose("EZP: USB %04x:%04x\n", EZP_VID, ezp_pids[which - 1]);
 
 	ret = libusb_detach_kernel_driver(ezp, 0);
 	ezp_detached = ret == 0;

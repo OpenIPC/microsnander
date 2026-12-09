@@ -4,6 +4,26 @@ The version lives in `_VER` in `src/main.c`. Binaries are published only as the
 [`latest`](https://github.com/OpenIPC/microsnander/releases/latest) release, rebuilt
 from every push to `main`; this file is the change history.
 
+## 1.56.0 — 2026-12-09
+
+- The output says what was found, one line each: `Programmer:`, `Chip:` (name, SPI NOR or
+  SPI NAND, size, ID), `Erase:` (the block sizes), `Protection:`. The steps of the search are
+  no longer printed: the SPI NAND probe of a SPI NOR chip (`ID c2 20 19 is a SPI NOR chip,
+  not MXIC MX35LF2G14AC`, `SPI NAND Flash Not Detected!`), the raw ID bytes, the status
+  registers, the erase commands, the USB interface and the CS mode of the CH347.
+- `-V` (verbose) prints them again, with plain labels.
+- The title line is gone; `--version` prints the version.
+- No chip: one `Chip:` line says why (no answer on the data line, an ID not in the list and no
+  SFDP table, a failed USB read) instead of two "not detected" lines and `Flash not found!!!!`.
+- `Erase:` on every chip: the block size of a SPI NAND, `the whole chip only` on the EZP.
+- A SPI NOR chip under 1 MB shows its size in KB, not `0 MB` (through the EZP too).
+- No programmer: one line, `Programmer: none found on USB (a CH341A, CH347 or EZP).`, or with `-P`
+  `Programmer: no CH341A found on USB.`, instead of the driver's `Couldn't open device 1a86:5512.`
+  and `Programmer device not found!`. A programmer that is there but cannot be opened says so, and so
+  does a run that cannot list the USB devices, instead of calling the programmer missing.
+- The progress line is drawn only on a terminal. In a file or a pipe each step of it was kept,
+  so a log had `Read 100% [4096] of [4096] bytes` twice on one line; now it has the last line only.
+
 ## 1.55.1 — 2026-11-24
 
 - Android app: no system face left on its screens: the check boxes and radio buttons, the labels

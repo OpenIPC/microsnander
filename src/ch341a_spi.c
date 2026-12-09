@@ -686,10 +686,9 @@ int ch341a_spi_init(void)
 	uint16_t pid = devs_ch341a_spi[0].device_id;
 	handle = ms_usb_open(vid, pid);
 	if (handle == NULL) {
-		printf("Couldn't open device %04x:%04x.\n", vid, pid);
+		printf("Programmer: the CH341A (%04x:%04x) is connected, but cannot be opened.\n", vid, pid);
 		return -1;
 	}
-	printf("Found programmer device: %s - %s\n", devs_ch341a_spi[0].vendor_name, devs_ch341a_spi[0].device_name);
 
 #ifdef __linux__
 	/* libusb_detach_kernel_driver() and friends basically only work on Linux (__linux__: musl does not
@@ -724,10 +723,13 @@ int ch341a_spi_init(void)
 		goto release_interface;
 	}
 
-	printf("Device revision is %d.%01d.%01d\n",
-		(desc.bcdDevice >> 8) & 0x00FF,
-		(desc.bcdDevice >> 4) & 0x000F,
-		(desc.bcdDevice >> 0) & 0x000F);
+	printf("Programmer: %s, ", devs_ch341a_spi[0].device_name);
+	if (pin_half_us)
+		printf("SPI by the pins at most %u kHz", 500 / pin_half_us);
+	else
+		printf("SPI clock fixed");
+	printf(", revision %d.%01d.%01d\n",
+	       (desc.bcdDevice >> 8) & 0x00FF, (desc.bcdDevice >> 4) & 0x000F, (desc.bcdDevice >> 0) & 0x000F);
 
 	/* Allocate and pre-fill transfer structures. */
 	transfer_out = libusb_alloc_transfer(0);

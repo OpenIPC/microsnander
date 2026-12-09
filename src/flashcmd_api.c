@@ -38,8 +38,7 @@ long flash_cmd_init(struct flash_cmd *cmd)
 	cmd->lock = -1;
 	if (programmer && programmer->flash_init) {
 		cmd->kind = FLASH_FIRMWARE;
-		if ((flen = programmer->flash_init(cmd)) <= 0)
-			printf("\nFlash not found!!!!\n\n");
+		flen = programmer->flash_init(cmd);	/* it says why when there is no chip */
 		return warn(flen);
 	}
 
@@ -57,8 +56,7 @@ long flash_cmd_init(struct flash_cmd *cmd)
 		cmd->erase_unit = snor_erase_unit();
 		cmd->flash_write = snor_write;
 		cmd->flash_read  = snor_read;
-	} else
-		printf("\nFlash not found!!!!\n\n");
+	}				/* else snor_init() said why */
 
 	return warn(flen);
 }
