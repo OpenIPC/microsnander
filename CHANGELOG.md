@@ -4,6 +4,13 @@ The version lives in `_VER` in `src/main.c`. Binaries are published only as the
 [`latest`](https://github.com/OpenIPC/microsnander/releases/latest) release, rebuilt
 from every push to `main`; this file is the change history.
 
+## 1.56.1 — 2026-12-10
+
+- SigmaStar ISP: a SPI NAND is found. The bridge wants its read command once per SPI command, and
+  it was sent again at every read of the flash driver, which reads the id, the features and the
+  status of a SPI NAND one byte at a time: every second byte was lost, and a FORESEE FS35ND02G
+  (`cd eb 11`) was seen as `eb cd 11`. Tested on a SigmaStar SSD202D with a CH341A.
+
 ## 1.56.0 — 2026-12-09
 
 - The output says what was found, one line each: `Programmer:`, `Chip:` (name, SPI NOR or

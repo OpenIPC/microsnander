@@ -33,6 +33,7 @@ static int speed = 1;			/* 100 kHz */
 static const struct programmer *bus;	/* the programmer whose I2C it is */
 static struct programmer isp;		/* bus with send and cs of the bridge */
 static bool stuck;			/* an end of a command failed: CS may still be low */
+static bool read_sent;			/* 0x11 was sent in this SPI command */
 
 static const struct { const char *name; int code; } speeds[] = {
 	{ "20K", 0 }, { "100K", 1 }, { "400K", 2 }, { "750K", 3 },
@@ -76,13 +77,18 @@ static int isp_send(unsigned int writecnt, unsigned int readcnt, const unsigned 
 		memcpy(buf + 1, writearr + done, n);
 		if (bus->i2c_write(ISP_ADDR, buf, n + 1))
 			return -1;
+		read_sent = false;
 		done += n;
 	}
 	for (unsigned int done = 0; done < readcnt; ) {
 		unsigned int n = readcnt - done < bus->i2c_max ? readcnt - done : bus->i2c_max;
 
+		/* once per command, also when the flash driver reads in pieces */
 		buf[0] = ISP_READ;
-		if ((done == 0 && bus->i2c_write(ISP_ADDR, buf, 1)) || bus->i2c_read(ISP_ADDR, readarr + done, n))
+		if (!read_sent && bus->i2c_write(ISP_ADDR, buf, 1))
+			return -1;
+		read_sent = true;
+		if (bus->i2c_read(ISP_ADDR, readarr + done, n))
 			return -1;
 		done += n;
 	}
@@ -93,6 +99,7 @@ static int isp_cs(bool low)
 {
 	unsigned char end = ISP_END;
 
+	read_sent = false;
 	if (low)
 		return 0;
 	if (bus->i2c_write(ISP_ADDR, &end, 1)) {
