@@ -24,10 +24,13 @@ static int u(void) { return strcmp(env("MS_FAIL"),"unprotect") ? 0 : -3; }
 static int q(void) { printf("clear QE\n"); return strcmp(env("MS_FAIL"),"qe") ? 0 : -2; }
 #include <strings.h>
 #include "programmer.h"
-/* the I2C of the CH341A and the CH347: a SigmaStar ISP bridge at 0x49 and 0x59, or (MS_I2C=none) nothing */
+/* the I2C of the CH341A, the CH347 and the Flipper Zero: a SigmaStar ISP bridge at 0x49 and 0x59, or (MS_I2C=none) nothing */
 static int i2c_sp(unsigned int sp) { (void)sp; return 0; }
 static int i2c_w(unsigned char a, const unsigned char *b, unsigned int n) { (void)b; (void)n; return strcmp(env("MS_I2C"), "none") && (a == 0x49 || a == 0x59) ? 0 : -1; }
 static int i2c_r(unsigned char a, unsigned char *b, unsigned int n) { if (n) memset(b, 0, n); return i2c_w(a, NULL, 0); }
+/* the Flipper Zero: no 750K, and its hint when the bridge does not answer */
+static int flipper_sp(unsigned int sp) { if (sp == 3) { printf("The Flipper Zero takes no I2C clock of 750K.\n"); return -1; } return 0; }
+static void flipper_hint(void) { printf("hint: SigmaStar: start at power-on\n"); }
 int ch347_set_speed(const char *s);
 const char *ch347_speed_list(void);
 static int ch341a_sp(const char *s) { return strcasecmp(s, "100K") && strcasecmp(s, "50K") && strcasecmp(s, "20K") && strcasecmp(s, "10K") && strcasecmp(s, "5K") && strcasecmp(s, "2K") && strcasecmp(s, "1K") ? -1 : 0; }
@@ -35,14 +38,19 @@ static const char *ch341a_sl(void) { return "100K, 50K, 20K, 10K, 5K, 2K, 1K"; }
 static const struct programmer stubprogs[] = {
 	{ .key = "ch341a", .name = "CH341A", .send = (void *)1, .clock = true, .set_speed = ch341a_sp, .speed_list = ch341a_sl, .i2c_speed = i2c_sp, .i2c_write = i2c_w, .i2c_read = i2c_r, .i2c_max = 24 },
 	{ .key = "ch347", .name = "CH347", .send = (void *)1, .clock = true, .set_speed = ch347_set_speed, .speed_list = ch347_speed_list, .i2c_speed = i2c_sp, .i2c_write = i2c_w, .i2c_read = i2c_r, .i2c_max = 60 },
-	{ .key = "ezp", .name = "EZP" } };
+	{ .key = "ezp", .name = "EZP" },
+	/* -P flipper: an I2C master only */
+	{ .key = "flipper", .name = "Flipper Zero", .i2c_speed = flipper_sp, .i2c_write = i2c_w, .i2c_read = i2c_r, .i2c_max = 64, .isp_hint = flipper_hint } };
 static const struct programmer *chosen = &stubprogs[0];	/* auto: the stub has a CH341A */
+static const struct programmer *given;			/* -P; NULL: auto */
 const struct programmer *programmer;
 int programmer_select(const char *n) {
-	if (!strcasecmp(n, "auto")) { chosen = &stubprogs[0]; return 0; }
-	for (int i = 0; i < 3; i++) if (!strcasecmp(n, stubprogs[i].key)) { chosen = &stubprogs[i]; return 0; }
+	if (!strcasecmp(n, "auto")) { chosen = &stubprogs[0]; given = NULL; return 0; }
+	if (!strncasecmp(n, "flipper:", 8)) { if (!n[8]) return -1; n = "flipper"; }	/* flipper:<port> */
+	for (unsigned i = 0; i < sizeof(stubprogs) / sizeof(stubprogs[0]); i++) if (!strcasecmp(n, stubprogs[i].key)) { given = chosen = &stubprogs[i]; return 0; }
 	return -1; }
-const char *programmer_names(void) { return "ch341a, ch347, ezp, auto"; }
+const struct programmer *programmer_chosen(void) { return given; }
+const char *programmer_names(void) { return "ch341a, ch347, ezp, flipper[:<port>], auto"; }
 int ch347_set_speed(const char *s) { return strcasecmp(s, "60M") && strcasecmp(s, "30M") && strcasecmp(s, "15M") && strcasecmp(s, "7.5M") && strcasecmp(s, "3.75M") && strcasecmp(s, "1.875M") && strcasecmp(s, "937.5K") && strcasecmp(s, "468.75K") ? -1 : 0; }
 const char *ch347_speed_list(void) { return "60M, 30M, 15M, 7.5M, 3.75M, 1.875M, 937.5K, 468.75K"; }
 int programmer_init(const char *speed) { if (speed && !chosen->set_speed) { printf("-S: fixed clock\n"); return -2; } if (speed && chosen->set_speed(speed) < 0) { printf("Unknown SPI speed %s for the %s; use one of: %s.\n", speed, chosen->name, chosen->speed_list()); return -2; } if (speed) printf("speed: %s %s\n", chosen->key, speed); programmer = chosen; if (*env("MS_PROGRAMMER")) printf("programmer: %s\n", programmer->key); size_t n = *env("MS_BIG") ? sizeof(chip) : 65536; FILE *f = fopen("chip.img", "rb"); if (f) { if (fread(chip, 1, n, f) != n) memset(chip, 0, sizeof(chip)); fclose(f); } return 0; }

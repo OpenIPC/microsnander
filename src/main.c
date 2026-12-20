@@ -99,14 +99,19 @@ void usage(int code)
 		"                0xFF; after -r: read again, and save only if both reads are the same\n"\
 		" -c <filename>  compare the chip with the file, nothing written (from -a, as long as\n"\
 		"                the file or -l)\n"\
-		" -P <name>      programmer: ch341a, ch347, ezp, auto (default: the one connected)\n"\
+		" -P <name>      programmer: ch341a, ch347, ezp, auto (default: the one connected);\n"\
+		"                flipper: a Flipper Zero with the microsnander app, for -m sigmastar and\n"\
+		"                -q only (never chosen by auto); flipper:<port>: through its serial\n"\
+		"                port (/dev/ttyACM0)\n"\
 		" -S <speed>     SPI clock of the CH347: 60M, 30M (default), 15M, 7.5M, 3.75M, 1.875M,\n"\
 		"                937.5K, 468.75K;\n"\
 		"                of the CH341A, slow, for a chip on its board (SPI by the pins, at most\n"\
 		"                this clock): 100K, 50K, 20K, 10K, 5K, 2K, 1K (default: its fixed clock);\n"\
 		"                with -m sigmastar the I2C clock: 20K, 100K (default), 400K, 750K\n"\
+		"                (the Flipper Zero: up to 400K)\n"\
 		" -m sigmastar   the flash of a SigmaStar board through the ISP of its SoC: the SoC's UART\n"\
-		"                (TX to SDA, RX to SCL, GND) on the I2C of the CH341A or the CH347\n"\
+		"                (TX to SDA, RX to SCL, GND) on the I2C of the CH341A, the CH347 or the\n"\
+		"                Flipper Zero\n"\
 		" -q             list the addresses that answer on the I2C of the programmer (alone, or\n"\
 		"                before the operation: -m sigmastar -i -q)\n"\
 		" -W [addr:]port web mode: a page with Detect, Read, Erase, Write, Registers\n"\
@@ -210,6 +215,12 @@ static int dump_copy(FILE *from, FILE *to, unsigned char *buf, size_t n)
    read against the dump of the first (-r -v) */
 /* a CH347 at 30 MHz or more: a difference may be bits lost on the wires */
 static int clock_hint;
+
+/* a programmer that is an I2C master only (-P flipper): -m sigmastar and -q */
+static int i2c_only(const struct programmer *p)
+{
+	return p && p->i2c_write && !p->send && !p->flash_init;
+}
 
 static int verify(unsigned char *buf, const char *fname, long long addr, long long len, int compare)
 {
@@ -450,6 +461,11 @@ int main(int argc, char* argv[])
 			printf("-W runs the web mode: give no -i, -r, -w, -c, -O, -e, -u, -t, -b, -q, -v, -S, -m, -d, -I or -k with it.\n\n");
 			return 1;
 		}
+		if (i2c_only(programmer_chosen())) {
+			printf("-W works with the SPI programmers; -P %s goes with -m sigmastar or -q.\n\n",
+			       programmer_chosen()->key);
+			return 1;
+		}
 		if (!web_key)		/* -K first, then the environment */
 			web_key = getenv("MICROSNANDER_WEB_PASSWORD");
 		return web_serve(web, web_key, web_dir, addr, len);
@@ -470,6 +486,13 @@ int main(int argc, char* argv[])
 	if (op == 'x' || (ECC_ignore && !ECC_fcheck) || (ECC_ignore && Skip_BAD_page) || (op == 'w' && ECC_ignore) ||
 	    (op == 't' && (!ECC_fcheck || ECC_ignore || Skip_BAD_page))) {	/* -t: one block, ECC on, no skipping */
 		printf("Conflicting options, only one option at a time.\n\n");
+		return 1;
+	}
+
+	/* -P flipper: no SPI of its own; said before it is opened */
+	if (i2c_only(programmer_chosen()) && op != 'q' && !sigmastar_on()) {
+		printf("-P %s is an I2C master, no SPI: it goes with -m sigmastar, or with -q alone.\n\n",
+		       programmer_chosen()->key);
 		return 1;
 	}
 

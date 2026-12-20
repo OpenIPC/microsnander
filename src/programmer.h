@@ -38,11 +38,14 @@ struct programmer {
 	/* -S: the SPI clocks it takes (clock true); -1: not one of speed_list() */
 	int (*set_speed)(const char *speed);
 	const char *(*speed_list)(void);
+	/* -m sigmastar: the bridge does not answer, or takes no command; NULL: no more to say */
+	void (*isp_hint)(void);
 };
 
 extern const struct programmer *programmer;	/* the one in use */
 
 int programmer_select(const char *name);	/* -P; -1: unknown name */
+const struct programmer *programmer_chosen(void);	/* the one of -P, not open yet; NULL: auto */
 const char *programmer_names(void);
 /* speed: -S, or NULL. -1: none found; -2: refused (several found and no -P,
    no settable clock, or a clock it does not take); -3: the USB devices

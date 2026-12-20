@@ -190,14 +190,19 @@ microsnander [options]
                 0xFF; after -r: read again, and save only if both reads are the same
  -c <filename>  compare the chip with the file, nothing written (from -a, as long as
                 the file or -l)
- -P <name>      programmer: ch341a, ch347, ezp, auto (default: the one connected)
+ -P <name>      programmer: ch341a, ch347, ezp, auto (default: the one connected);
+                flipper: a Flipper Zero with the microsnander app, for -m sigmastar and
+                -q only (never chosen by auto); flipper:<port>: through its serial
+                port (/dev/ttyACM0)
  -S <speed>     SPI clock of the CH347: 60M, 30M (default), 15M, 7.5M, 3.75M, 1.875M,
                 937.5K, 468.75K;
                 of the CH341A, slow, for a chip on its board (SPI by the pins, at most
                 this clock): 100K, 50K, 20K, 10K, 5K, 2K, 1K (default: its fixed clock);
                 with -m sigmastar the I2C clock: 20K, 100K (default), 400K, 750K
+                (the Flipper Zero: up to 400K)
  -m sigmastar   the flash of a SigmaStar board through the ISP of its SoC: the SoC's UART
-                (TX to SDA, RX to SCL, GND) on the I2C of the CH341A or the CH347
+                (TX to SDA, RX to SCL, GND) on the I2C of the CH341A, the CH347 or the
+                Flipper Zero
  -q             list the addresses that answer on the I2C of the programmer (alone, or
                 before the operation: -m sigmastar -i -q)
  -W [addr:]port web mode: a page with Detect, Read, Erase, Write, Registers
@@ -498,6 +503,7 @@ SPI NOR 芯片可以直接在板上读写，无需拆焊：用测试夹（SOIC-8
 - 接线：SoC 的 UART 接编程器的 I2C，TX 接 SDA，RX 接 SCL，并连接 GND。板子自行供电；桥无响应时，
   给板子重新上电通常有效。黑色 CH341A 板未改为 3.3 V 时，SDA 和 SCL 上为 5 V，而 SoC 的 UART 不适用该电压。
 - I2C 主机为 CH341A 或 CH347（CH347T 模式 1、CH347F），照常用 `-P` 选择或自动选择；EZP 编程器没有 I2C。
+  也可以用 `-P flipper` 使用装有 microsnander 应用的 Flipper Zero（[见下文](#通过-flipper-zero)）。
 - 此模式下 `-S` 为 I2C 时钟：`20K`、`100K`（默认）、`400K`、`750K`。
 - `-q` 列出有响应的 I2C 地址，用于检查接线（桥为 `0x49`，SoC 调试端口为 `0x59`，解锁前可能没有响应）：可单独使用，也可在操作之前，如 `-m sigmastar -i -q`。此后 CH347F 的引脚仍为 I2C：通过 SPI 操作芯片前请重新插拔。
 - 其余与插座中的芯片相同：`-i`、`-r`、`-w`、`-e`、`-v`、`-a`、`-l`，SPI NOR 和 SPI NAND。Web 模式和
@@ -511,6 +517,50 @@ microsnander -m sigmastar -w u-boot.bin -v       # 写入可用的引导程序
 ```
 
 此模式较慢：数据通过 I2C 传输，每次事务约 20–25 字节。几百 KB 的引导程序需要几分钟；整片 16 MB 芯片要久得多。
+
+### 通过 Flipper Zero
+
+装有 microsnander 应用（[flipper-microsnander](https://github.com/SergeyZh/flipper-microsnander)）的
+Flipper Zero 是 USB 上的 I2C 主机：`-P flipper`。它只能与 `-m sigmastar` 和 `-q` 一起使用：它没有 SPI，
+因此其他操作、`-W` 和 Android 应用都不使用它。它的 USB ID `0483:5740` 是许多 STM32 设备串口的 ID，
+因此永远不会被自动选择：每次都请指定 `-P flipper`。
+
+- 接线，3.3 V 电平：板子的 TX 接 Flipper 的引脚 15（SDA，PC1），板子的 RX 接引脚 16（SCL，PC0），
+  GND 接 GND（引脚 8、11 或 18）。板子自行供电。
+- 上拉电阻：应用会打开 Flipper 自身的上拉（约 40 kΩ），在 `-S 100K` 及以下够用。使用 `-S 400K` 时，
+  请在 SDA（引脚 15）与 3.3 V（Flipper 的引脚 9）之间、SCL（引脚 16）与 3.3 V 之间各加一个 10 kΩ
+  电阻：不加时，为 1 的位有时会被读成 0，而且不会报错。在 Aqara G3 上，以 400K 读同一个 128 KB 的块
+  11 次，有 2 次数据错误却显示 `Status: OK`，1 次中断；加上 10 kΩ 上拉后 60 次全部正确，速度约
+  25 KB/s。不要加强上拉：Aqara G3 的 SoC 的 TX 无法把 1.8 kΩ 上拉拉低。无论如何都请用 `-v` 读取：
+  除此之外没有任何东西校验 I2C 线上的字节。
+- 在电脑上运行 microsnander 之前，先在 Flipper 上启动 microsnander 应用，并保持打开。应用运行期间
+  Flipper 的 USB 串口归它使用（CLI 和 qFlipper 无法使用）。在 Linux 上，microsnander 在运行期间让 `cdc_acm`
+  驱动释放该端口（`/dev/ttyACM*` 会消失），结束后再交还。如果应答的是 Flipper 的 CLI 而不是应用，
+  microsnander 会提示启动应用。
+- 通过串口：`-P flipper:<端口>` 通过系统为 Flipper 创建的串口与应用通信，在 Linux 上为
+  `-P flipper:/dev/ttyACM0`。不占用任何 USB 接口，端口仍归 `cdc_acm`。被其他程序（终端、qFlipper）
+  打开的端口会被拒绝，microsnander 会给出提示。请在应用打开之后再运行：应用启动和退出时 Flipper
+  会从 USB 上断开再重新出现，端口也随之消失再出现。
+- 对于自行启动的板子（Aqara G3，SSC336Q），引导程序运行后桥不再接受命令：请在上电时由 Flipper
+  启动它。在应用中选择 "SigmaStar: start at power-on"，然后给板子上电（或断电再上电）：应用会在
+  几毫秒内启动桥并显示闪存 ID。然后运行 microsnander。它会提示桥拒绝了启动并继续：桥已经开启。
+  桥无响应时，microsnander 会提示如何启动它。
+- `-S` 为 I2C 时钟，与其他编程器相同：`20K`、`100K`（默认）、`400K`。应用不支持 `750K`。`400K`
+  需要 10 kΩ 上拉电阻（见上）。
+- USB 设备的访问权限：与编程器相同，使用 root 或 udev 规则（见[系统要求](#系统要求)），这里为
+  `ATTR{idVendor}=="0483", ATTR{idProduct}=="5740"`。使用 `-P flipper:<端口>` 时需要的是对该端口
+  本身的访问权限（在 Linux 上是 `/dev/ttyACM*` 所属的组，通常为 `dialout`）。
+
+```sh
+microsnander -P flipper -q                               # 0x49 必须有响应
+microsnander -P flipper -m sigmastar -i                  # 闪存
+microsnander -P flipper -m sigmastar -r backup.bin       # 先备份
+microsnander -P flipper -m sigmastar -a 0 -l 0x40000 -e  # 引导程序区域，然后
+microsnander -P flipper -m sigmastar -w u-boot.bin -v    # 写入可用的引导程序
+```
+
+每次事务最多 64 字节，即通过 USB 向应用发出的一个请求及其应答；上限仍是总线时钟：100 kHz 时每秒
+不超过约 11 KB。
 
 ## 支持的芯片
 

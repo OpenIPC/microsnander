@@ -215,14 +215,19 @@ microsnander [options]
                 0xFF; after -r: read again, and save only if both reads are the same
  -c <filename>  compare the chip with the file, nothing written (from -a, as long as
                 the file or -l)
- -P <name>      programmer: ch341a, ch347, ezp, auto (default: the one connected)
+ -P <name>      programmer: ch341a, ch347, ezp, auto (default: the one connected);
+                flipper: a Flipper Zero with the microsnander app, for -m sigmastar and
+                -q only (never chosen by auto); flipper:<port>: through its serial
+                port (/dev/ttyACM0)
  -S <speed>     SPI clock of the CH347: 60M, 30M (default), 15M, 7.5M, 3.75M, 1.875M,
                 937.5K, 468.75K;
                 of the CH341A, slow, for a chip on its board (SPI by the pins, at most
                 this clock): 100K, 50K, 20K, 10K, 5K, 2K, 1K (default: its fixed clock);
                 with -m sigmastar the I2C clock: 20K, 100K (default), 400K, 750K
+                (the Flipper Zero: up to 400K)
  -m sigmastar   the flash of a SigmaStar board through the ISP of its SoC: the SoC's UART
-                (TX to SDA, RX to SCL, GND) on the I2C of the CH341A or the CH347
+                (TX to SDA, RX to SCL, GND) on the I2C of the CH341A, the CH347 or the
+                Flipper Zero
  -q             list the addresses that answer on the I2C of the programmer (alone, or
                 before the operation: -m sigmastar -i -q)
  -W [addr:]port web mode: a page with Detect, Read, Erase, Write, Registers
@@ -613,7 +618,8 @@ ISP-мост SoC по I2C. Так восстанавливают плату с �
   если мост не отвечает, помогает перезапуск питания платы. Чёрная плата CH341A без доработки под
   3,3 В подаёт на SDA и SCL 5 В, а UART SoC на это не рассчитан.
 - I2C — от CH341A или CH347 (CH347T в режиме 1, CH347F), программатор выбирается как обычно:
-  `-P` или сам; у программаторов EZP I2C нет.
+  `-P` или сам; у программаторов EZP I2C нет. Либо Flipper Zero с приложением microsnander,
+  с `-P flipper` ([ниже](#через-flipper-zero)).
 - `-S` в этом режиме — частота I2C: `20K`, `100K` (по умолчанию), `400K`, `750K`.
 - `-q` выводит адреса I2C, которые отвечают, — для проверки подключения (мост — `0x49`, порт
   отладки SoC — `0x59`, он может молчать до разблокировки): отдельно или перед операцией, например
@@ -631,6 +637,59 @@ microsnander -m sigmastar -w u-boot.bin -v       # рабочий загрузч
 
 Режим медленный: данные идут по I2C, примерно по 20–25 байт за транзакцию. Загрузчик в несколько
 сотен КБ — минуты; вся микросхема на 16 МБ — намного дольше.
+
+### Через Flipper Zero
+
+Flipper Zero с приложением microsnander
+([flipper-microsnander](https://github.com/SergeyZh/flipper-microsnander)) — ведущий I2C на USB:
+`-P flipper`. Работает только с `-m sigmastar` и `-q`: SPI у него нет, поэтому другие операции,
+`-W` и приложение для Android его не используют. Его USB ID, `0483:5740`, — это ID
+последовательного порта многих устройств на STM32, поэтому сам он не выбирается никогда:
+указывайте `-P flipper` каждый раз.
+
+- Подключение, уровни 3,3 В: TX платы к выводу 15 Flipper (SDA, PC1), RX платы к выводу 16
+  (SCL, PC0), GND к GND (вывод 8, 11 или 18). Плата питается сама.
+- Подтяжки: приложение включает подтяжки самого Flipper (около 40 кОм), их хватает до
+  `-S 100K`. Для `-S 400K` поставьте 10 кОм от SDA (вывод 15) к 3,3 В (вывод 9 Flipper) и 10 кОм
+  от SCL (вывод 16) к 3,3 В: без них бит 1 иногда читается как 0, и ошибки при этом нет. На
+  Aqara G3 из 11 чтений одного блока 128 КБ на 400K два вернулись неверными со `Status: OK` и
+  одно оборвалось; с подтяжками 10 кОм верны 60 из 60, скорость около 25 КБ/с. Сильных подтяжек
+  не добавляйте: TX SoC у Aqara G3 не может притянуть к нулю 1,8 кОм. В любом случае читайте с
+  `-v`: больше байты на проводах I2C ничто не проверяет.
+- Запустите на Flipper приложение microsnander до microsnander на компьютере и не закрывайте
+  его. Пока оно работает, USB-порт Flipper у него (у CLI и qFlipper его нет). В Linux
+  microsnander на время работы отцепляет драйвер `cdc_acm` (`/dev/ttyACM*` пропадает) и
+  возвращает его после. Если вместо приложения отвечает CLI Flipper, microsnander скажет
+  запустить приложение.
+- Через последовательный порт: `-P flipper:<порт>` общается с приложением через последовательный
+  порт, который система сделала из Flipper, в Linux `-P flipper:/dev/ttyACM0`. Интерфейсы USB не
+  захватываются, порт остаётся у `cdc_acm`. Порт, открытый другой программой (терминал,
+  qFlipper), не берётся, и microsnander об этом скажет. Запускайте, когда приложение уже
+  открыто: при запуске приложения и при выходе из него Flipper пропадает с USB и появляется
+  снова, а с ним и порт.
+- На плате, которая загружается сама (Aqara G3, SSC336Q), мост не принимает команд, когда уже
+  работает загрузчик: запустите его с Flipper при включении. В приложении выберите
+  «SigmaStar: start at power-on», затем включите плату (или выключите и включите): приложение
+  запустит мост за миллисекунды и покажет ID флешки. Затем запустите microsnander. Он скажет,
+  что мост отклонил старт, и продолжит: мост уже включён. Если мост не отвечает, microsnander
+  подскажет, как его запустить.
+- `-S` — частота I2C, как и с другими программаторами: `20K`, `100K` (по умолчанию), `400K`.
+  `750K` у приложения нет. Для `400K` нужны подтяжки 10 кОм (см. выше).
+- Доступ к USB-устройству: как для программаторов, root или правило udev (см.
+  [Требования](#требования)), здесь с `ATTR{idVendor}=="0483", ATTR{idProduct}=="5740"`.
+  С `-P flipper:<порт>` нужен доступ к самому порту (в Linux это группа `/dev/ttyACM*`, часто
+  `dialout`).
+
+```sh
+microsnander -P flipper -q                               # должен ответить 0x49
+microsnander -P flipper -m sigmastar -i                  # флешка
+microsnander -P flipper -m sigmastar -r backup.bin       # сначала копия
+microsnander -P flipper -m sigmastar -a 0 -l 0x40000 -e  # область загрузчика, затем
+microsnander -P flipper -m sigmastar -w u-boot.bin -v    # рабочий загрузчик
+```
+
+Транзакция несёт до 64 байт, это один запрос к приложению и ответ по USB; предел — частота шины:
+на 100 кГц не больше примерно 11 КБ в секунду.
 
 ## Поддерживаемые микросхемы
 

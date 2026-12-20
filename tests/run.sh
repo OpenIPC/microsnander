@@ -11,7 +11,11 @@
 # ezp.c against a fake libusb (tests/ezpsim.c): the EZP commands and streams;
 # spi_controller.c against a recording programmer (tests/spisim.c): short
 # writes held while CS is low go out in one transfer; web.c with a fake
-# flash (tests/websim.c): the requests, the operations, the dump names.
+# flash (tests/websim.c): the requests, the operations, the dump names;
+# flipper.c (-P flipper) against a fake libusb with the microsnander app of the
+# Flipper Zero behind it (tests/flippersim.c): the requests, the probe, the
+# SigmaStar ISP over it, never chosen by auto, no chip search without it; and
+# the same app behind a pty for -P flipper:<port>, the serial port of the system.
 # The brass fonts of the web page and the Android app match brand's
 # (tests/fonts.sha256).
 #
@@ -30,6 +34,7 @@ ${CC:-cc} -std=gnu99 -Wall -Werror -O1 -I"$T/../src" ${LIBUSB_CFLAGS:-} -o "$W/e
 ${CC:-cc} -std=gnu99 -Wall -Werror -O1 -I"$T/../src" -o "$W/spisim" "$T/spisim.c" || exit 1
 ${CC:-cc} -std=gnu99 -Wall -Werror -O1 -I"$T/../src" -o "$W/usbfssim" "$T/usbfssim.c" || exit 1
 ${CC:-cc} -std=gnu99 -Wall -Werror -O1 -I"$T/../src" -o "$W/ispsim" "$T/ispsim.c" || exit 1
+${CC:-cc} -std=gnu99 -Wall -Werror -O1 -I"$T/../src" ${LIBUSB_CFLAGS:-} -o "$W/flippersim" "$T/flippersim.c" "$T/../src/timer.c" || exit 1
 make -s -C "$T/../src" web_page.h web_fonts.h || exit 1
 ${CC:-cc} -std=gnu99 -Wall -Werror -O1 -I"$T/../src" -o "$W/websim" "$T/websim.c" -pthread || exit 1
 cd "$W"; B=./ms; fail=0
@@ -99,6 +104,25 @@ t 0 "-m sigmastar -i -q"               $B -m sigmastar -i -q
 $B -m sigmastar -i -q | grep -q '^40: .* 49 ' && $B -m sigmastar -i -q | grep -q 'SigmaStar ISP through' && echo "ok   -q before -i: the bus, then the operation" || { echo "FAIL -q with -i"; fail=1; }
 $B -q | grep -q '^40: .* 49 ' && $B -q | grep -q '^50: .* 59 ' && $B -q | grep -q '^00: -- ' && echo "ok   -q lists the I2C addresses that answer" || { echo "FAIL -q"; fail=1; }
 $B -h | grep -q '^ -m sigmastar' && $B -h | grep -q '^ -q ' && echo "ok   -h lists -m and -q" || { echo "FAIL -h without -m/-q"; fail=1; }
+t 0 "-P flipper -m sigmastar -i"      $B -P flipper -m sigmastar -i
+t 0 "-P flipper -q"                   $B -P flipper -q
+t 0 "-P flipper -m sigmastar -r"      $B -P flipper -m sigmastar -r x.bin
+t 0 "-P flipper -m sigmastar -S 400K" $B -P flipper -m sigmastar -S 400K -i
+t 1 "-P flipper -m sigmastar -S 750K" $B -P flipper -m sigmastar -S 750K -i
+t 1 "-P flipper -m sigmastar, nothing at 0x49" MS_I2C=none $B -P flipper -m sigmastar -i
+t 1 "-P flipper without -m sigmastar" $B -P flipper -i
+t 1 "-P flipper -r without -m sigmastar" $B -P flipper -r x.bin
+t 1 "-W with -P flipper is an error"  $B -W 8080 -P flipper
+$B -P flipper -i | grep -q 'goes with -m sigmastar, or with -q alone' && echo "ok   -P flipper alone says it needs -m sigmastar or -q" || { echo "FAIL -P flipper message"; fail=1; }
+$B -P flipper -m sigmastar -i -q | grep -q '^40: .* 49 ' && $B -P flipper -m sigmastar -i | grep -q 'SigmaStar ISP through the I2C of the Flipper Zero' && echo "ok   -P flipper: the bus, then the ISP through it" || { echo "FAIL -P flipper -q -i"; fail=1; }
+MS_I2C=none $B -P flipper -m sigmastar -i | grep -q 'start at power-on' && echo "ok   -P flipper: nothing at 0x49, the hint how to start the bridge" || { echo "FAIL -P flipper hint"; fail=1; }
+MS_I2C=none $B -m sigmastar -i | grep -q 'start at power-on' && { echo "FAIL the Flipper hint with the CH341A"; fail=1; } || echo "ok   no Flipper hint with the CH341A"
+$B -P flipper -m sigmastar -i | grep -q '5 V on SDA' && { echo "FAIL -P flipper: the CH341A 5 V warning"; fail=1; } || echo "ok   -P flipper: no CH341A 5 V warning"
+$B -h | grep -q 'flipper: a Flipper Zero' && echo "ok   -h lists -P flipper" || { echo "FAIL -h without -P flipper"; fail=1; }
+t 0 "-P flipper:<port> -m sigmastar -i" $B -P flipper:/dev/ttyACM0 -m sigmastar -i
+t 1 "-P flipper: with no port"        $B -P flipper: -q
+t 1 "-P flipper:<port> without -m sigmastar" $B -P flipper:/dev/ttyACM0 -i
+$B -h | grep -q 'flipper:<port>: through its serial' && echo "ok   -h lists -P flipper:<port>" || { echo "FAIL -h without -P flipper:<port>"; fail=1; }
 MS_PROGRAMMER=1 $B -P ch347 -i | grep -q '^programmer: ch347' && MS_PROGRAMMER=1 $B -i | grep -q '^programmer: ch341a' && echo "ok   -P chooses the programmer, auto by default" || { echo "FAIL programmer choice"; fail=1; }
 $B -h | grep -q '^ -P ' && $B -h | grep -q '^ -S ' && echo "ok   -h lists -P and -S" || { echo "FAIL -h without -P/-S"; fail=1; }
 v=$($B --version) && [ "$v" = "MicroSNANDer $(sed -n 's/^#define _VER\t"\(.*\)"/\1/p' "$T/../src/main.c")" ] && echo "ok   --version prints the version, exit 0" || { echo "FAIL --version"; fail=1; }
@@ -290,6 +314,8 @@ grep -a '^ok\|^FAIL' spisim.log
 grep -a '^ok\|^FAIL' usbfssim.log
 ./ispsim > ispsim.log 2>&1 || fail=1
 grep -a '^ok\|^FAIL' ispsim.log
+./flippersim > flippersim.log 2>&1 || fail=1
+grep -a '^ok\|^FAIL' flippersim.log
 ./websim > websim.log 2>&1 || fail=1
 grep -a '^ok\|^FAIL' websim.log
 # the fonts, byte for byte as brand gives them
