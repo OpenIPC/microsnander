@@ -211,8 +211,10 @@ static void drain(void)
 	unsigned char buf[512];
 	int n;
 
+	/* an empty packet is not the end: the Flipper has two queued when its USB
+	   starts, and an answer it gives while one is there is lost */
 	for (int i = 0; i < 64; i++)
-		if (port_in(buf, &n, now_ms() + FLIPPER_DRAIN) < 0 || !n)
+		if (port_in(buf, &n, now_ms() + FLIPPER_DRAIN) < 0)
 			return;
 }
 

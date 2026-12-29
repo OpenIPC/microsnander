@@ -92,6 +92,7 @@ static int claimed[2];
 static int pkt = 64;			/* the app sends its answers in packets of this */
 static int slow;			/* ms: each piece of an answer to READ comes after it */
 static int no_limit;			/* libusb was asked to wait for ever */
+static int empty;			/* empty packets the Flipper has queued since its USB started */
 static unsigned char inq[4096];		/* what the Flipper has to send */
 static unsigned int nin;
 
@@ -250,10 +251,12 @@ int libusb_bulk_transfer(libusb_device_handle *h, unsigned char ep, unsigned cha
 		if (!claimed[1]) return LIBUSB_ERROR_IO;
 		if (mode == APP) app(d, len);
 		else if (mode == CLI) cli_text("\r\n>: ");	/* what it makes of the bytes */
+		if (empty) nin = 0;		/* the endpoint is taken: the answer is lost */
 		*done = len;
 		return 0;
 	}
 	if (ep != 0x81 || !claimed[1]) return LIBUSB_ERROR_IO;
+	if (empty) { empty--; return 0; }
 	if (!nin) return LIBUSB_ERROR_TIMEOUT;
 	if (slow) {
 		usleep((timeout < (unsigned int)slow ? timeout : (unsigned int)slow) * 1000);
@@ -619,6 +622,12 @@ int main(void)
 	max_data = 32;
 	check(programmer_init(NULL) == -3 && port_back(), "an app that takes 32 bytes a transaction: refused");
 	max_data = 64;
+
+	/* the first run since the app started: two empty packets wait */
+	empty = 2;
+	check(!programmer_init(NULL), "empty packets before HELLO: all read, the answer comes");
+	programmer_shutdown();
+	empty = 0;
 
 	/* the hint when the app did start the bridge at power-on */
 	isp_started = 1;
