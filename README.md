@@ -212,14 +212,19 @@ microsnander [options]
                 0xFF; after -r: read again, and save only if both reads are the same
  -c <filename>  compare the chip with the file, nothing written (from -a, as long as
                 the file or -l)
- -P <name>      programmer: ch341a, ch347, ezp, auto (default: the one connected)
+ -P <name>      programmer: ch341a, ch347, ezp, auto (default: the one connected);
+                flipper: a Flipper Zero with the microsnander app, for -m sigmastar and
+                -q only (never chosen by auto); flipper:<port>: through its serial
+                port (/dev/ttyACM0)
  -S <speed>     SPI clock of the CH347: 60M, 30M (default), 15M, 7.5M, 3.75M, 1.875M,
                 937.5K, 468.75K;
                 of the CH341A, slow, for a chip on its board (SPI by the pins, at most
                 this clock): 100K, 50K, 20K, 10K, 5K, 2K, 1K (default: its fixed clock);
                 with -m sigmastar the I2C clock: 20K, 100K (default), 400K, 750K
+                (the Flipper Zero: up to 400K)
  -m sigmastar   the flash of a SigmaStar board through the ISP of its SoC: the SoC's UART
-                (TX to SDA, RX to SCL, GND) on the I2C of the CH341A or the CH347
+                (TX to SDA, RX to SCL, GND) on the I2C of the CH341A, the CH347 or the
+                Flipper Zero
  -q             list the addresses that answer on the I2C of the programmer (alone, or
                 before the operation: -m sigmastar -i -q)
  -W [addr:]port web mode: a page with Detect, Read, Erase, Write, Registers
@@ -606,7 +611,8 @@ bootloader ([OpenIPC wiki: SigmaStar unbrick](https://github.com/OpenIPC/wiki/bl
   The black CH341A board puts 5 V on SDA and SCL unless it is modified for 3.3 V: the UART of the
   SoC is not made for that.
 - The I2C master is that of the CH341A or the CH347 (CH347T in mode 1, CH347F), chosen as always
-  with `-P` or by itself; the EZP programmers have no I2C.
+  with `-P` or by itself; the EZP programmers have no I2C. Or a Flipper Zero with the
+  microsnander app, with `-P flipper` ([below](#through-a-flipper-zero)).
 - `-S` is the I2C clock in this mode: `20K`, `100K` (default), `400K`, `750K`.
 - `-q` lists the I2C addresses that answer, to check the wiring (the bridge is at `0x49`, the
   debug port of the SoC at `0x59`, which may stay silent until it is unlocked): alone, or before
@@ -624,6 +630,57 @@ microsnander -m sigmastar -w u-boot.bin -v       # a working loader
 
 It is slow: the data goes over I2C, about 20-25 bytes a transaction. A loader of a few
 hundred KB is minutes; a whole 16 MB chip is much longer.
+
+### Through a Flipper Zero
+
+A Flipper Zero with the microsnander app
+([flipper-microsnander](https://github.com/SergeyZh/flipper-microsnander)) is an I2C master on USB:
+`-P flipper`. It works only with `-m sigmastar` and `-q`: it has no SPI, so other operations,
+`-W` and the Android app do not use it. Its USB ID, `0483:5740`, is that of the serial port of
+many STM32 devices, so it is never chosen by itself: give `-P flipper` every time.
+
+- Wires, at 3.3 V: TX of the board to pin 15 of the Flipper (SDA, PC1), RX of the board to
+  pin 16 (SCL, PC0), GND to GND (pin 8, 11 or 18). The board is powered on its own.
+- Pull-ups: the app turns on those of the Flipper (about 40 kΩ), which are enough up to
+  `-S 100K`. For `-S 400K` add 10 kΩ from SDA (pin 15) to 3.3 V (pin 9 of the Flipper) and 10 kΩ
+  from SCL (pin 16) to 3.3 V: without them a bit that is 1 is sometimes read as 0, and no error
+  shows. On an Aqara G3, of 11 reads of one 128 KB block at 400K, 2 came back wrong with
+  `Status: OK` and 1 stopped; with the 10 kΩ pull-ups 60 of 60 were right, at about 25 KB/s. Add
+  no strong pull-ups: the TX of the SoC of an Aqara G3 cannot pull 1.8 kΩ low. Read with `-v`
+  in any case: nothing else checks the bytes on the I2C wires.
+- Start the microsnander app on the Flipper before microsnander on the computer and leave it
+  open. While it runs it has the USB serial port of the Flipper (its CLI and qFlipper do not). On
+  Linux microsnander lets the `cdc_acm` driver go for the run (`/dev/ttyACM*` goes away) and gives
+  it back after. When the CLI of the Flipper answers instead of the app, it says to start the app.
+- By the serial port: `-P flipper:<port>` talks to the app through the serial port that the
+  system made of the Flipper, `-P flipper:/dev/ttyACM0` on Linux. No USB interface is claimed
+  and `cdc_acm` keeps the port. Close the terminals and qFlipper first: a port that another
+  program has open is refused only if that program locked it (`TIOCEXCL` or `flock`), otherwise
+  both read it and answers of the app get lost. Run it once the app is open: the Flipper leaves
+  USB and comes back when the app starts and when it exits, and the port with it.
+- On a board that boots by itself (an Aqara G3, SSC336Q) the bridge takes no command once the
+  boot loader runs: start it from the Flipper at power-on. In the app choose "SigmaStar: start
+  at power-on", then power the board on (or off and on): the app starts the bridge within
+  milliseconds and shows the ID of the flash. Then run microsnander. It says that the bridge
+  refused the start and goes on: the bridge is on already. When the bridge does not answer,
+  microsnander says how to start it.
+- `-S` is the I2C clock, as with the other programmers: `20K`, `100K` (default), `400K`. The app
+  has no `750K`. `400K` needs the 10 kΩ pull-ups (above).
+- Access to the USB device: as for the programmers, root or a udev rule (see
+  [Requirements](#requirements)), here with `ATTR{idVendor}=="0483", ATTR{idProduct}=="5740"`.
+  With `-P flipper:<port>` it is the access to the port that counts (on Linux the group of
+  `/dev/ttyACM*`, often `dialout`).
+
+```sh
+microsnander -P flipper -q                               # 0x49 must answer
+microsnander -P flipper -m sigmastar -i                  # the flash
+microsnander -P flipper -m sigmastar -r backup.bin       # back it up first
+microsnander -P flipper -m sigmastar -a 0 -l 0x40000 -e  # the loader part, then
+microsnander -P flipper -m sigmastar -w u-boot.bin -v    # a working loader
+```
+
+A transaction carries up to 64 bytes, one request to the app and its answer over USB; the
+clock of the bus stays the limit: at 100 kHz no more than about 11 KB a second.
 
 ## Supported chips
 

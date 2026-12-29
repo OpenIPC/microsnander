@@ -89,6 +89,12 @@ int main(void)
 	check(!p->cs(true) && !p->send(1, 3, (const unsigned char[]){ 0x9f }, id) && !p->cs(false) &&
 	      id[0] == 0xef && id[1] == 0x40 && id[2] == 0x18 && ends == 1, "READ ID through the bridge: ef 40 18, then 0x12");
 
+	/* READ ID a byte a call under one CS, as the SPI NAND driver reads it: one 0x11 */
+	p->cs(true);
+	check(!p->send(1, 1, (const unsigned char[]){ 0x9f }, id) && !p->send(0, 1, NULL, id + 1) &&
+	      !p->send(0, 1, NULL, id + 2) && !p->cs(false) && id[0] == 0xef && id[1] == 0x40 && id[2] == 0x18 && !bad,
+	      "READ ID a byte a call: ef 40 18, no byte lost to a second 0x11");
+
 	/* READ of 200 bytes at 0x1234: one 0x11, then reads in parts of the I2C limit */
 	int same = 1;
 	p->cs(true);

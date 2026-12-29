@@ -99,14 +99,19 @@ void usage(int code)
 		"                0xFF; after -r: read again, and save only if both reads are the same\n"\
 		" -c <filename>  compare the chip with the file, nothing written (from -a, as long as\n"\
 		"                the file or -l)\n"\
-		" -P <name>      programmer: ch341a, ch347, ezp, auto (default: the one connected)\n"\
+		" -P <name>      programmer: ch341a, ch347, ezp, auto (default: the one connected);\n"\
+		"                flipper: a Flipper Zero with the microsnander app, for -m sigmastar and\n"\
+		"                -q only (never chosen by auto); flipper:<port>: through its serial\n"\
+		"                port (/dev/ttyACM0)\n"\
 		" -S <speed>     SPI clock of the CH347: 60M, 30M (default), 15M, 7.5M, 3.75M, 1.875M,\n"\
 		"                937.5K, 468.75K;\n"\
 		"                of the CH341A, slow, for a chip on its board (SPI by the pins, at most\n"\
 		"                this clock): 100K, 50K, 20K, 10K, 5K, 2K, 1K (default: its fixed clock);\n"\
 		"                with -m sigmastar the I2C clock: 20K, 100K (default), 400K, 750K\n"\
+		"                (the Flipper Zero: up to 400K)\n"\
 		" -m sigmastar   the flash of a SigmaStar board through the ISP of its SoC: the SoC's UART\n"\
-		"                (TX to SDA, RX to SCL, GND) on the I2C of the CH341A or the CH347\n"\
+		"                (TX to SDA, RX to SCL, GND) on the I2C of the CH341A, the CH347 or the\n"\
+		"                Flipper Zero\n"\
 		" -q             list the addresses that answer on the I2C of the programmer (alone, or\n"\
 		"                before the operation: -m sigmastar -i -q)\n"\
 		" -W [addr:]port web mode: a page with Detect, Read, Erase, Write, Registers\n"\
@@ -210,6 +215,12 @@ static int dump_copy(FILE *from, FILE *to, unsigned char *buf, size_t n)
    read against the dump of the first (-r -v) */
 /* a CH347 at 30 MHz or more: a difference may be bits lost on the wires */
 static int clock_hint;
+
+/* a programmer that is an I2C master only (-P flipper): -m sigmastar and -q */
+static int i2c_only(const struct programmer *p)
+{
+	return p && p->i2c_write && !p->send && !p->flash_init;
+}
 
 static int verify(unsigned char *buf, const char *fname, long long addr, long long len, int compare)
 {
@@ -321,7 +332,7 @@ static void on_stop(int sig)
 
 int main(int argc, char* argv[])
 {
-	int c, vr = 0, ret = 0, rc = 1, speed_set = 0;
+	int c, vr = 0, ret = 0, rc = 1, speed_set = 0, i2c_clock;
 	const char *speed = NULL;
 	int scan = 0;
 	char *fname = NULL, op = 0, *web = NULL, *web_key = NULL, *web_dir = NULL;
@@ -433,10 +444,12 @@ int main(int argc, char* argv[])
 		}
 	}
 
+	/* -S is the I2C clock in the SigmaStar mode, and with -P flipper, which has no other */
+	i2c_clock = sigmastar_on() || i2c_only(programmer_chosen());
 	if (speed) {
 		speed_set = 1;
 		/* the SPI clocks: the programmer's own list, known once it is chosen */
-		if (sigmastar_on() && sigmastar_set_speed(speed) < 0) {
+		if (i2c_clock && sigmastar_set_speed(speed) < 0) {
 			printf("Unknown I2C speed %s; use one of: %s.\n\n", speed, sigmastar_speed_list());
 			exit(1);
 		}
@@ -448,6 +461,11 @@ int main(int argc, char* argv[])
 		   (-d), no ECC ignore (-I), no BAD page skipping (-k) */
 		if (op || scan || vr || speed_set || !ECC_fcheck || ECC_ignore || Skip_BAD_page || sigmastar_on()) {
 			printf("-W runs the web mode: give no -i, -r, -w, -c, -O, -e, -u, -t, -b, -q, -v, -S, -m, -d, -I or -k with it.\n\n");
+			return 1;
+		}
+		if (i2c_only(programmer_chosen())) {
+			printf("-W works with the SPI programmers; -P %s goes with -m sigmastar or -q.\n\n",
+			       programmer_chosen()->key);
 			return 1;
 		}
 		if (!web_key)		/* -K first, then the environment */
@@ -473,8 +491,15 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	/* in the SigmaStar mode -S is the I2C clock, not the SPI one */
-	ret = programmer_init(speed_set && !sigmastar_on() ? speed : NULL);
+	/* -P flipper: no SPI of its own; said before it is opened */
+	if (i2c_only(programmer_chosen()) && op != 'q' && !sigmastar_on()) {
+		printf("-P %s is an I2C master, no SPI: it goes with -m sigmastar, or with -q alone.\n\n",
+		       programmer_chosen()->key);
+		return 1;
+	}
+
+	/* the I2C clock is set by the attach and by -q, not here */
+	ret = programmer_init(speed_set && !i2c_clock ? speed : NULL);
 	clock_hint = ret >= 0 && programmer && !strcmp(programmer->key, "ch347") && !sigmastar_on() &&
 		     (!speed || !strcasecmp(speed, "60M") || !strcasecmp(speed, "30M"));
 	if (ret < 0)			/* programmer_init() said why */

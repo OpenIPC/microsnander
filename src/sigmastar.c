@@ -1,8 +1,9 @@
 /*
  * sigmastar.c — the SigmaStar (MStar) ISP: the SPI flash of a board on its
  * SoC, reached through the SoC's ISP bridge over I2C, without desoldering
- * (-m sigmastar). The I2C master is the programmer's (CH341A, CH347): the
- * UART of the SoC goes to it, TX to SDA, RX to SCL, and GND.
+ * (-m sigmastar). The I2C master is the programmer's (CH341A, CH347), or a
+ * Flipper Zero with the microsnander app (-P flipper): the UART of the SoC goes
+ * to it, TX to SDA, RX to SCL, and GND.
  *
  * The bridge answers at 0x49: 0x10 and bytes — they go out on the SPI bus;
  * 0x11 — the next I2C reads clock bytes in from it (once per command: a 0x11
@@ -33,6 +34,7 @@ static int speed = 1;			/* 100 kHz */
 static const struct programmer *bus;	/* the programmer whose I2C it is */
 static struct programmer isp;		/* bus with send and cs of the bridge */
 static bool stuck;			/* an end of a command failed: CS may still be low */
+static bool in_read;			/* a 0x11 went in this command: the next reads go on from it */
 
 static const struct { const char *name; int code; } speeds[] = {
 	{ "20K", 0 }, { "100K", 1 }, { "400K", 2 }, { "750K", 3 },
@@ -65,7 +67,8 @@ int sigmastar_set_speed(const char *name)
 static int isp_send(unsigned int writecnt, unsigned int readcnt, const unsigned char *writearr, unsigned char *readarr)
 {
 	unsigned char buf[64];
-	unsigned int part = bus->i2c_max - 1;	/* the command byte first */
+	/* the command byte first */
+	unsigned int part = (bus->i2c_max < sizeof(buf) ? bus->i2c_max : sizeof(buf)) - 1;
 
 	if (stuck)				/* not every caller looks at cs(false) */
 		return -1;
@@ -74,6 +77,7 @@ static int isp_send(unsigned int writecnt, unsigned int readcnt, const unsigned 
 
 		buf[0] = ISP_WRITE;
 		memcpy(buf + 1, writearr + done, n);
+		in_read = false;
 		if (bus->i2c_write(ISP_ADDR, buf, n + 1))
 			return -1;
 		done += n;
@@ -81,8 +85,13 @@ static int isp_send(unsigned int writecnt, unsigned int readcnt, const unsigned 
 	for (unsigned int done = 0; done < readcnt; ) {
 		unsigned int n = readcnt - done < bus->i2c_max ? readcnt - done : bus->i2c_max;
 
+		/* one 0x11 a command: the SPI NAND driver reads an ID a byte a call,
+		   and a 0x11 again would cost a byte (#97) */
 		buf[0] = ISP_READ;
-		if ((done == 0 && bus->i2c_write(ISP_ADDR, buf, 1)) || bus->i2c_read(ISP_ADDR, readarr + done, n))
+		if (!in_read && bus->i2c_write(ISP_ADDR, buf, 1))
+			return -1;
+		in_read = true;
+		if (bus->i2c_read(ISP_ADDR, readarr + done, n))
 			return -1;
 		done += n;
 	}
@@ -93,6 +102,7 @@ static int isp_cs(bool low)
 {
 	unsigned char end = ISP_END;
 
+	in_read = false;
 	if (low)
 		return 0;
 	if (bus->i2c_write(ISP_ADDR, &end, 1)) {
@@ -128,7 +138,7 @@ static int debug_port_to_isp(void)
 int i2c_scan(const struct programmer *p)
 {
 	if (!p->i2c_read) {
-		printf("The %s has no I2C: -q works with the CH341A and the CH347.\n", p->name);
+		printf("The %s has no I2C: -q works with the CH341A, the CH347 and the Flipper Zero.\n", p->name);
 		return -1;
 	}
 	if (p->i2c_speed(speed))
@@ -151,11 +161,12 @@ const struct programmer *sigmastar_attach(const struct programmer *p)
 	static const unsigned char start[] = { 'M', 'S', 'T', 'A', 'R' };
 
 	if (!p->i2c_write) {
-		printf("The %s has no I2C: -m sigmastar works with the CH341A and the CH347.\n", p->name);
+		printf("The %s has no I2C: -m sigmastar works with the CH341A, the CH347 and the Flipper Zero.\n", p->name);
 		return NULL;
 	}
 	bus = p;
 	stuck = false;
+	in_read = false;
 	if (p->i2c_speed(speed))
 		return NULL;
 	if (!strcmp(p->key, "ch341a"))
@@ -164,6 +175,8 @@ const struct programmer *sigmastar_attach(const struct programmer *p)
 	if (p->i2c_read(ISP_ADDR, NULL, 0)) {
 		printf("SigmaStar ISP: nothing answers at I2C 0x%02x. Check the wires (TX to SDA, RX to SCL, GND)\n"
 		       "and that the board is powered; a power cycle of the board can help.\n", ISP_ADDR);
+		if (p->isp_hint)
+			p->isp_hint();
 		return NULL;
 	}
 	/* The unlock goes to a debug port that does not answer the probe: this
@@ -175,8 +188,12 @@ const struct programmer *sigmastar_attach(const struct programmer *p)
 	   command brings that one back; no end after a MSTAR that is taken */
 	if (p->i2c_write(ISP_ADDR, start, sizeof(start))) {
 		printf("SigmaStar ISP: the bridge refused the start, ending the command and going on.\n");
-		if (isp_cs(false))
+		if (isp_cs(false)) {
+			printf("SigmaStar ISP: the bridge takes no command.\n");
+			if (p->isp_hint)
+				p->isp_hint();
 			return NULL;
+		}
 	}
 	printf("SigmaStar ISP through the I2C of the %s at 0x%02x.\n", p->name, ISP_ADDR);
 	isp = *p;

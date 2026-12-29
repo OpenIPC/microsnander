@@ -41,6 +41,12 @@ long flash_cmd_init(struct flash_cmd *cmd)
 		flen = programmer->flash_init(cmd);	/* it says why when there is no chip */
 		return warn(flen);
 	}
+	/* an I2C master only (-P flipper) has no SPI of its own: the drivers would call no send */
+	if (programmer && !programmer->send) {
+		printf("The %s has no SPI: it reaches a flash only through the SigmaStar ISP (-m sigmastar).\n",
+		       programmer->name);
+		return -1;
+	}
 
 	if ((flen = snand_init()) > 0) {
 		cmd->kind = FLASH_NAND;
