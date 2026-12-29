@@ -109,6 +109,10 @@ t 0 "-P flipper -q"                   $B -P flipper -q
 t 0 "-P flipper -m sigmastar -r"      $B -P flipper -m sigmastar -r x.bin
 t 0 "-P flipper -m sigmastar -S 400K" $B -P flipper -m sigmastar -S 400K -i
 t 1 "-P flipper -m sigmastar -S 750K" $B -P flipper -m sigmastar -S 750K -i
+t 0 "-P flipper -q -S 400K: the I2C clock" $B -P flipper -q -S 400K
+t 1 "-P flipper -q -S 750K"           $B -P flipper -q -S 750K
+$B -P flipper -q -S 750K | grep -q 'takes no I2C clock of 750K' && echo "ok   -P flipper -q: -S goes to the I2C" || { echo "FAIL -P flipper -q -S"; fail=1; }
+t 1 "-P flipper -q -S 30M: not an I2C clock" $B -P flipper -q -S 30M
 t 1 "-P flipper -m sigmastar, nothing at 0x49" MS_I2C=none $B -P flipper -m sigmastar -i
 t 1 "-P flipper without -m sigmastar" $B -P flipper -i
 t 1 "-P flipper -r without -m sigmastar" $B -P flipper -r x.bin

@@ -332,7 +332,7 @@ static void on_stop(int sig)
 
 int main(int argc, char* argv[])
 {
-	int c, vr = 0, ret = 0, rc = 1, speed_set = 0;
+	int c, vr = 0, ret = 0, rc = 1, speed_set = 0, i2c_clock;
 	const char *speed = NULL;
 	int scan = 0;
 	char *fname = NULL, op = 0, *web = NULL, *web_key = NULL, *web_dir = NULL;
@@ -444,10 +444,12 @@ int main(int argc, char* argv[])
 		}
 	}
 
+	/* -S is the I2C clock in the SigmaStar mode, and with -P flipper, which has no other */
+	i2c_clock = sigmastar_on() || i2c_only(programmer_chosen());
 	if (speed) {
 		speed_set = 1;
 		/* the SPI clocks: the programmer's own list, known once it is chosen */
-		if (sigmastar_on() && sigmastar_set_speed(speed) < 0) {
+		if (i2c_clock && sigmastar_set_speed(speed) < 0) {
 			printf("Unknown I2C speed %s; use one of: %s.\n\n", speed, sigmastar_speed_list());
 			exit(1);
 		}
@@ -496,8 +498,8 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	/* in the SigmaStar mode -S is the I2C clock, not the SPI one */
-	ret = programmer_init(speed_set && !sigmastar_on() ? speed : NULL);
+	/* the I2C clock is set by the attach and by -q, not here */
+	ret = programmer_init(speed_set && !i2c_clock ? speed : NULL);
 	clock_hint = ret >= 0 && programmer && !strcmp(programmer->key, "ch347") && !sigmastar_on() &&
 		     (!speed || !strcasecmp(speed, "60M") || !strcasecmp(speed, "30M"));
 	if (ret < 0)			/* programmer_init() said why */

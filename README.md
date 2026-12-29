@@ -654,9 +654,10 @@ many STM32 devices, so it is never chosen by itself: give `-P flipper` every tim
   it back after. When the CLI of the Flipper answers instead of the app, it says to start the app.
 - By the serial port: `-P flipper:<port>` talks to the app through the serial port that the
   system made of the Flipper, `-P flipper:/dev/ttyACM0` on Linux. No USB interface is claimed
-  and `cdc_acm` keeps the port. A port that another program has open (a terminal, qFlipper) is
-  refused, and microsnander says so. Run it once the app is open: the Flipper leaves USB and
-  comes back when the app starts and when it exits, and the port with it.
+  and `cdc_acm` keeps the port. Close the terminals and qFlipper first: a port that another
+  program has open is refused only if that program locked it (`TIOCEXCL` or `flock`), otherwise
+  both read it and answers of the app get lost. Run it once the app is open: the Flipper leaves
+  USB and comes back when the app starts and when it exits, and the port with it.
 - On a board that boots by itself (an Aqara G3, SSC336Q) the bridge takes no command once the
   boot loader runs: start it from the Flipper at power-on. In the app choose "SigmaStar: start
   at power-on", then power the board on (or off and on): the app starts the bridge within

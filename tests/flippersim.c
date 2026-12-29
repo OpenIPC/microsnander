@@ -90,6 +90,8 @@ static int opened, opens, closes, dtr, wrapped_fd = -1, no_discovery;
 static int acm_comm = 1, acm_data = 1;	/* cdc_acm holds the interfaces */
 static int claimed[2];
 static int pkt = 64;			/* the app sends its answers in packets of this */
+static int slow;			/* ms: each piece of an answer to READ comes after it */
+static int no_limit;			/* libusb was asked to wait for ever */
 static unsigned char inq[4096];		/* what the Flipper has to send */
 static unsigned int nin;
 
@@ -241,8 +243,9 @@ int libusb_control_transfer(libusb_device_handle *h, uint8_t rt, uint8_t req, ui
 
 int libusb_bulk_transfer(libusb_device_handle *h, unsigned char ep, unsigned char *d, int len, int *done, unsigned int timeout)
 {
-	(void)h; (void)timeout;
+	(void)h;
 	*done = 0;
+	if (!timeout) no_limit = 1;
 	if (ep == 0x01) {
 		if (!claimed[1]) return LIBUSB_ERROR_IO;
 		if (mode == APP) app(d, len);
@@ -252,6 +255,10 @@ int libusb_bulk_transfer(libusb_device_handle *h, unsigned char ep, unsigned cha
 	}
 	if (ep != 0x81 || !claimed[1]) return LIBUSB_ERROR_IO;
 	if (!nin) return LIBUSB_ERROR_TIMEOUT;
+	if (slow) {
+		usleep((timeout < (unsigned int)slow ? timeout : (unsigned int)slow) * 1000);
+		if (timeout < (unsigned int)slow) return LIBUSB_ERROR_TIMEOUT;
+	}
 	if (len < pkt && (int)nin > len) return LIBUSB_ERROR_OVERFLOW;	/* a packet past the buffer */
 	unsigned int n = nin < (unsigned int)pkt ? nin : (unsigned int)pkt;
 	memcpy(d, inq, n);
@@ -329,9 +336,14 @@ static void serve(void)
 		}
 		if (mode != APP)
 			nrx = 0;
-		for (unsigned int off = 0; off < nin; off += n)
-			if ((n = write(ptm, inq + off, nin - off)) <= 0)
+		for (unsigned int off = 0; off < nin; off += n) {
+			int piece = slow && inq[0] == (CMD_READ | 0x80);	/* a byte at a time */
+
+			if (piece)
+				usleep(slow * 1000);
+			if ((n = write(ptm, inq + off, piece ? 1 : nin - off)) <= 0)
 				_exit(1);
+		}
 		nin = 0;
 	}
 }
@@ -387,9 +399,22 @@ static int port_free(void)
 	return fd >= 0;
 }
 
+/* A READ of 4 bytes whose answer comes a byte every 300 ms, 2.1 s in all: no
+   piece is late, the answer is. Given up after the 1 s, not a second a piece. */
+static int slow_answer_given_up(void)
+{
+	unsigned char b[4];
+	long long t = now_ms();
+	int ret = flipper_i2c_read(0x49, b, 4);
+
+	t = now_ms() - t;
+	return ret < 0 && t >= 900 && t < 1900;
+}
+
 static void serial_checks(void)
 {
 	static char name[300];
+	int other;
 	const struct programmer *isp;
 	unsigned char id[3], out[257], in[512];
 	int before = opens, same = 1;
@@ -410,6 +435,7 @@ static void serial_checks(void)
 	      "programmer_init: opened with no Flipper on USB, libusb not asked");
 	check(port_raw(), "  the port takes bytes as they are: no line editing, no CR to NL, no signal bytes");
 	check(geteuid() == 0 || !port_free(), "  no other program opens it meanwhile");
+	check(flock(pts_keep, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK, "  nor locks it");
 	check(!flipper_i2c_speed(2) && flipper_i2c_speed(3) < 0, "SPEED over it: 400K taken, 750K refused");
 	check(!flipper_i2c_read(0x49, NULL, 0) && flipper_i2c_read(0x22, NULL, 0) < 0, "the probe: 0x49 answers, 0x22 does not");
 	isp = sigmastar_attach(programmer);
@@ -428,6 +454,16 @@ static void serial_checks(void)
 		      "every byte value goes out and comes back as it is (0x03, 0x0a, 0x0d, 0x11, 0x13...)");
 	}
 	check(!programmer_shutdown() && !port_raw() && port_free(), "programmer_shutdown: the port as it was, free again");
+
+	/* another program has the port open and locked, by flock() or by TIOCEXCL */
+	other = open(pts, O_RDWR | O_NOCTTY | O_NONBLOCK);
+	check(other >= 0 && !flock(other, LOCK_EX | LOCK_NB) && programmer_init(NULL) == -3 && tty < 0 && !port_raw() && port_free(),
+	      "a port that another program locked with flock: refused, left as it was");
+	flock(other, LOCK_UN);
+	check(!ioctl(other, TIOCEXCL) && (geteuid() == 0 || (programmer_init(NULL) == -3 && tty < 0)) && !port_raw(),
+	      "  with TIOCEXCL: refused");
+	ioctl(other, TIOCNXCL);
+	close(other);
 
 	/* the app goes (the Flipper unplugged): an error at once, no wait */
 	check(!programmer_init(NULL), "opened again");
@@ -452,6 +488,15 @@ static void serial_checks(void)
 	check(programmer_init(NULL) == -3 && port_free(), "no answer at all: refused");
 	serial_stop();
 	mode = APP;
+
+	slow = 300;
+	if (serial_start()) { check(0, "a pty that answers slowly"); return; }
+	snprintf(name, sizeof(name), "flipper:%s", pts);
+	programmer_select(name);
+	check(!programmer_init(NULL) && slow_answer_given_up(), "an answer that comes in late pieces: given up after 1 s in all");
+	programmer_shutdown();
+	serial_stop();
+	slow = 0;
 
 	/* not a serial port, or no such file */
 	programmer_select("flipper:/dev/null");
@@ -505,7 +550,11 @@ int main(void)
 	/* an answer in many small packets */
 	pkt = 7;
 	check(!flipper_i2c_read(0x49, buf, 64), "a READ of 64 bytes answered in packets of 7");
+	pkt = 1;
+	slow = 300;
+	check(slow_answer_given_up() && !no_limit, "an answer that comes in late pieces: given up after 1 s in all");
 	pkt = 64;
+	slow = nin = 0;
 
 	/* -q over it: the clock, then 128 probes */
 	before = requests;

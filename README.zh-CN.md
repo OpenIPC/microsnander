@@ -538,8 +538,9 @@ Flipper Zero 是 USB 上的 I2C 主机：`-P flipper`。它只能与 `-m sigmast
   驱动释放该端口（`/dev/ttyACM*` 会消失），结束后再交还。如果应答的是 Flipper 的 CLI 而不是应用，
   microsnander 会提示启动应用。
 - 通过串口：`-P flipper:<端口>` 通过系统为 Flipper 创建的串口与应用通信，在 Linux 上为
-  `-P flipper:/dev/ttyACM0`。不占用任何 USB 接口，端口仍归 `cdc_acm`。被其他程序（终端、qFlipper）
-  打开的端口会被拒绝，microsnander 会给出提示。请在应用打开之后再运行：应用启动和退出时 Flipper
+  `-P flipper:/dev/ttyACM0`。不占用任何 USB 接口，端口仍归 `cdc_acm`。请先关闭终端和 qFlipper：
+  只有当其他程序锁定了端口（`TIOCEXCL` 或 `flock`）时，已被其打开的端口才会被拒绝；否则两个程序会
+  同时读取该端口，应用的应答会丢失。请在应用打开之后再运行：应用启动和退出时 Flipper
   会从 USB 上断开再重新出现，端口也随之消失再出现。
 - 对于自行启动的板子（Aqara G3，SSC336Q），引导程序运行后桥不再接受命令：请在上电时由 Flipper
   启动它。在应用中选择 "SigmaStar: start at power-on"，然后给板子上电（或断电再上电）：应用会在

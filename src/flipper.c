@@ -33,7 +33,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include "usb.h"
 #include "flipper.h"
@@ -48,7 +50,7 @@
 #define CDC_SET_CONTROL_LINE_STATE 0x22
 #define CDC_DTR			0x01
 
-#define FLIPPER_TIMEOUT		1000	/* ms: an answer comes within it */
+#define FLIPPER_TIMEOUT		1000	/* ms: a request goes out and its whole answer comes within it */
 #define FLIPPER_DRAIN		50	/* ms: what is left from before has come by then */
 
 #define CMD_HELLO		0x01
@@ -85,21 +87,41 @@ int flipper_select(const char *name)
 
 bool flipper_serial(void) { return *port != 0; }
 
-/* Bytes to the app and from it, through the USB device or the serial port:
-   0, or an error of libusb (the port: LIBUSB_ERROR_TIMEOUT, or LIBUSB_ERROR_IO
-   with tty_errno). A read takes at most in_size bytes. */
-static int port_out(unsigned char *buf, int len, int *done)
+static long long now_ms(void)
 {
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+/* the ms left until then; 0: none, and no wait may start (to libusb 0 is no limit) */
+static int left(long long until)
+{
+	long long t = until - now_ms();
+
+	return t > 0 ? t : 0;
+}
+
+/* Bytes to the app and from it, through the USB device or the serial port,
+   until the given now_ms(): 0, or an error of libusb (the port:
+   LIBUSB_ERROR_TIMEOUT, or LIBUSB_ERROR_IO with tty_errno). A read takes at
+   most in_size bytes. */
+static int port_out(unsigned char *buf, int len, int *done, long long until)
+{
+	int t = left(until);
+
+	*done = 0;
 	if (tty < 0)
-		return libusb_bulk_transfer(dev, ep_out, buf, len, done, FLIPPER_TIMEOUT);
-	for (*done = 0; *done < len; ) {
+		return t ? libusb_bulk_transfer(dev, ep_out, buf, len, done, t) : LIBUSB_ERROR_TIMEOUT;
+	while (*done < len) {
 		struct pollfd p = { tty, POLLOUT, 0 };
 		ssize_t n = write(tty, buf + *done, len - *done);
 
 		if (n > 0)
 			*done += n;
 		else if (n < 0 && errno == EAGAIN) {
-			if (poll(&p, 1, FLIPPER_TIMEOUT) == 0)
+			if (!(t = left(until)) || poll(&p, 1, t) == 0)
 				return LIBUSB_ERROR_TIMEOUT;
 		} else if (!n || errno != EINTR) {
 			tty_errno = n ? errno : EIO;
@@ -109,14 +131,16 @@ static int port_out(unsigned char *buf, int len, int *done)
 	return 0;
 }
 
-static int port_in(unsigned char *buf, int *got, unsigned int timeout)
+static int port_in(unsigned char *buf, int *got, long long until)
 {
+	int t = left(until);
+
 	*got = 0;
 	if (tty < 0)
-		return libusb_bulk_transfer(dev, ep_in, buf, in_size, got, timeout);
-	for (;;) {
+		return t ? libusb_bulk_transfer(dev, ep_in, buf, in_size, got, t) : LIBUSB_ERROR_TIMEOUT;
+	for (;; t = left(until)) {
 		struct pollfd p = { tty, POLLIN, 0 };
-		int r = poll(&p, 1, timeout);
+		int r = t ? poll(&p, 1, t) : 0;
 		ssize_t n;
 
 		if (r == 0)
@@ -188,7 +212,7 @@ static void drain(void)
 	int n;
 
 	for (int i = 0; i < 64; i++)
-		if (port_in(buf, &n, FLIPPER_DRAIN) < 0 || !n)
+		if (port_in(buf, &n, now_ms() + FLIPPER_DRAIN) < 0 || !n)
 			return;
 }
 
@@ -199,6 +223,7 @@ static int request(unsigned char cmd, const unsigned char *payload, unsigned int
 		   unsigned char *ans, unsigned int amax, unsigned int *alen)
 {
 	unsigned char out[2 + 255], in[3 + 255 + 512];
+	long long until = now_ms() + FLIPPER_TIMEOUT;	/* for all of it, however many pieces come */
 	int got = 0, n, ret;
 
 	if ((!dev && tty < 0) || len > 255)
@@ -207,7 +232,7 @@ static int request(unsigned char cmd, const unsigned char *payload, unsigned int
 	out[1] = len;
 	if (len)
 		memcpy(out + 2, payload, len);
-	ret = port_out(out, len + 2, &n);
+	ret = port_out(out, len + 2, &n, until);
 	if (ret < 0 || n != (int)len + 2) {
 		printf("Flipper: the %s write failed: %s.\n", tty < 0 ? "USB" : "serial port",
 		       ret < 0 ? port_error(ret) : "cut short");
@@ -215,7 +240,7 @@ static int request(unsigned char cmd, const unsigned char *payload, unsigned int
 	}
 	/* an answer may come in several packets: read whole packets until it is all there */
 	while (got < 3 || got < 3 + in[2]) {
-		ret = port_in(in + got, &n, FLIPPER_TIMEOUT);
+		ret = port_in(in + got, &n, until);
 		if (ret < 0) {
 			if (greeting)
 				verbose("Flipper: %d bytes of an answer to HELLO: %s\n", got, port_error(ret));
@@ -297,18 +322,23 @@ static int tty_open(void)
 	/* O_NONBLOCK: the open of a serial port may wait for a carrier */
 	if ((tty = open(name, O_RDWR | O_NOCTTY | O_NONBLOCK)) < 0) {
 		if (errno == EBUSY)
-			printf("Programmer: the serial port %s is in use by another program (a terminal, qFlipper): close it there.\n", name);
-		else
-			printf("Programmer: the serial port %s cannot be opened: %s.\n", name, strerror(errno));
+			goto busy;
+		printf("Programmer: the serial port %s cannot be opened: %s.\n", name, strerror(errno));
 		return -1;
 	}
 	if (tcgetattr(tty, &tty_was)) {
 		printf("Programmer: %s is not a serial port.\n", name);
-		close(tty);
-		tty = -1;
-		return -1;
+		goto fail;
 	}
-	ioctl(tty, TIOCEXCL);		/* no other program opens it while this runs */
+	/* A program that has the port open is seen only by its lock: TIOCEXCL
+	   fails the open above (not for root), flock() fails here. Both are
+	   taken here too, so that no other program comes in while this runs. */
+	if (flock(tty, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK)
+		goto busy;
+	if (ioctl(tty, TIOCEXCL)) {
+		printf("Programmer: the serial port %s cannot be locked: %s.\n", name, strerror(errno));
+		goto fail;
+	}
 	t = tty_was;
 	cfmakeraw(&t);			/* no echo, no line editing, no CR, NL or signal bytes */
 	t.c_iflag &= ~(IXOFF | IXANY);
@@ -324,6 +354,14 @@ static int tty_open(void)
 	tcflush(tty, TCIOFLUSH);
 	verbose("Flipper: the serial port %s\n", name);
 	return 0;
+
+busy:
+	printf("Programmer: the serial port %s is in use by another program (a terminal, qFlipper): close it there.\n", name);
+fail:
+	if (tty >= 0)
+		close(tty);
+	tty = -1;
+	return -1;
 }
 
 /* the USB device: cdc_acm lets its serial port go, the interfaces claimed */
